@@ -2,10 +2,19 @@ const path = require('path');
 const { format, fileURLToPath } = require('url');
 const isDev = require('electron-is-dev');
 
+let configuredAppUrl = null;
+
+const setAppUrl = (url) => {
+  configuredAppUrl = url || null;
+};
+
 const getAppUrl = () => {
-  const devPort = process.env.BRUNO_DEV_PORT || 3000;
+  if (configuredAppUrl) {
+    return configuredAppUrl;
+  }
+  const devPort = process.env.BRUNO_DEV_PORT || 4424;
   return isDev
-    ? `http://localhost:${devPort}`
+    ? `http://127.0.0.1:${devPort}`
     : format({
         pathname: path.join(__dirname, '../../web/index.html'),
         protocol: 'file:',
@@ -62,4 +71,4 @@ const restrictIpcToAppFrames = (ipcMain, appUrl) => {
   });
 };
 
-module.exports = { getAppUrl, isAppUrl, isTrustedSender, restrictIpcToAppFrames };
+module.exports = { setAppUrl, getAppUrl, isAppUrl, isTrustedSender, restrictIpcToAppFrames };

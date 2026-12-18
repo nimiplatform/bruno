@@ -1,0 +1,76 @@
+schema_version: 2
+app_id: io.github.nimiplatform.bruno
+profile: standalone
+manifest_role: submitted-input
+carriers:
+  - native
+locales:
+  en:
+    display_name: Bruno
+    summary: Local-first, Git-native API client for HTTP, GraphQL, gRPC, and WebSocket collections with Nimi AI request and test assistance.
+  zh:
+    display_name: Bruno
+    summary: 本地优先、原生 Git 协作的 API 客户端，支持 HTTP、GraphQL、gRPC 与 WebSocket 集合及 Nimi AI 接口与测试辅助。
+surface_tone: auto
+access_mode: guest-preview
+app_access:
+  - runtime.consume
+ai_slots:
+  - slot_id: assistant
+    capability_contract: text.generate
+    label: API Architect & Test Assistant
+    description: Generate HTTP/GraphQL requests from natural language, cURL, or OpenAPI specs, write Bruno test assertions and scripts, explain responses, and convert payloads to TypeScript, Zod, or JSON Schema.
+    required: true
+storage_policy:
+  kind: app-owned-os-storage
+  os_storage_disclosure:
+    - path_pattern: Electron userData within the Nimi host profile
+      purpose: Local preferences, cookie jar, SQLite request history and search index, and recent workspace metadata.
+      expected_size_band: A few MB to hundreds of MB depending on request history and indexed collections.
+    - path_pattern: User-selected workspace and collection folders
+      purpose: Local .bru and OpenCollection YAML request files, environments, scripts, and Git repositories.
+      expected_size_band: Kilobytes to tens of MB per API collection.
+build:
+  test_command: pnpm run test:app
+  build_command: pnpm run build:electron:production
+  targets:
+    windows-x86_64:
+      build_command: pnpm run build:electron:windows
+      payload_path: dist-electron-package/bruno-win32-x64
+      runtime_entry: payload/bruno.exe
+    macos-aarch64:
+      build_command: pnpm run build:electron:macos
+      payload_path: dist-electron-package/bruno-darwin-arm64
+      runtime_entry: payload/bruno.app/Contents/MacOS/bruno
+local_development:
+  electron:
+    renderer_origin: http://127.0.0.1:4424
+    host_source_directory: src-electron
+safety_profile:
+  intended_audience: general
+  content_descriptors: []
+  ai:
+    direct_interaction: true
+    interaction_notice: present
+    risk_features: []
+    subject_notice: not-applicable
+    outputs:
+      - modality: text
+        exposure: exportable
+        publication_control: not-applicable
+        in_product_notice: absent
+        export_visible_marking: absent
+        machine_readable_marking: absent
+  data_practices:
+    publisher_direct_external_network: true
+    telemetry: []
+    third_party_account: optional
+    user_content_sharing: none
+    commercial_features: []
+    sensitive_data_categories: []
+  high_impact_decision_uses: []
+metadata:
+  author: Anoop M D and Bruno contributors
+  icon: assets/icon.png
+  homepage_url: https://github.com/nimiplatform/bruno
+  support_url: https://github.com/nimiplatform/bruno/issues

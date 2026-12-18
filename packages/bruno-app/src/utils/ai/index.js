@@ -48,13 +48,57 @@ export const formatCopilotMultiplier = (multiplier) => {
   return `${multiplier}×`;
 };
 
-export const aiGenerateText = (params) =>
-  callIpc('renderer:ai-generate-text', params);
+export const aiGenerateText = async (params) => {
+  if (!params?.model || params.model === 'auto' || params.model === 'nimi:assistant') {
+    const { brunoNimiAi, ASSISTANT_SLOT_ID } = await import('nimi/runtime');
+    const messages = [];
+    if (params?.system) messages.push({ role: 'system', text: params.system });
+    messages.push({ role: 'user', text: params?.prompt || '' });
+    const res = await brunoNimiAi.streamTurn({
+      messages,
+      feature: 'AI Text Generation',
+      slotId: ASSISTANT_SLOT_ID,
+      maxTokens: params?.maxTokens ?? 1024,
+      temperature: params?.temperature ?? 0.3
+    });
+    if (res.status === 'connection-required') return { stopped: true, connectionRequired: true };
+    if (res.status === 'error') return { error: res.error };
+    return { text: res.text || '' };
+  }
+  return callIpc('renderer:ai-generate-text', params);
+};
 
-export const aiGenerateScript = (params) =>
-  callIpc('renderer:ai-generate-script', params);
+export const aiGenerateScript = async (params) => {
+  if (!params?.model || params.model === 'auto' || params.model === 'nimi:assistant') {
+    const { brunoNimiAi, ASSISTANT_SLOT_ID, buildApiArchitectMessages } = await import('nimi/runtime');
+    const messages = buildApiArchitectMessages({
+      userMessage: `Generate ONLY raw ${params?.scriptType || 'tests'} code (no prose) for: ${params?.prompt || ''}`,
+      requestContext: params?.requestContext || null,
+      allContent: params?.currentScript ? { [params.scriptType || 'tests']: params.currentScript } : {},
+      variables: params?.variables || [],
+      activeContentType: params?.scriptType || 'tests'
+    });
+    const res = await brunoNimiAi.streamTurn({
+      requestId: params?.streamId,
+      messages,
+      feature: 'AI Script Generator',
+      slotId: ASSISTANT_SLOT_ID
+    });
+    if (res.status === 'connection-required' || res.status === 'cancelled') return { stopped: true };
+    if (res.status === 'error') return { error: res.error };
+    const fenced = (res.text || '').match(/```(?:[\w-]+)?\s*\n([\s\S]*?)```/);
+    const content = (fenced ? fenced[1] : (res.text || '')).trim();
+    return { content, modelId: 'nimi:assistant' };
+  }
+  return callIpc('renderer:ai-generate-script', params);
+};
 
 export const stopAiGeneration = (streamId) => {
+  if (streamId) {
+    import('nimi/runtime')
+      .then(({ brunoNimiAi }) => brunoNimiAi.cancelTurn(streamId))
+      .catch(() => undefined);
+  }
   const { ipcRenderer } = window;
   if (ipcRenderer && streamId) {
     ipcRenderer.send('renderer:ai-stop-stream', { streamId });

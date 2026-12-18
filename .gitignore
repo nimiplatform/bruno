@@ -8,7 +8,6 @@ node_modules
 !e2e/tests/scripting/additional-context-roots/fixtures/**/node_modules
 !e2e/tests/scripting/additional-context-roots/fixtures/**/node_modules/**
 yarn.lock
-pnpm-lock.yaml
 .pnp
 .pnp.js
 bun.lockb
@@ -59,8 +58,6 @@ bruno.iml
 .vscode
 .cursor
 .codex
-.agents
-.agent
 skills-lock.json
 
 # Playwright
@@ -72,8 +69,15 @@ e2e/tests/benchmarks/results/
 
 # Development plan files
 CLAUDE.local.md
-AGENTS.md
 *.plan.md
+
+# Nimi build and local state
+**/.vite/
+dist/
+dist-electron/
+dist-electron-package/
+.nimi/local/
+*.nimiapp
 
 # packages dist
 packages/bruno-filestore/dist

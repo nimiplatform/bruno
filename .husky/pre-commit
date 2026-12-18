@@ -1,6 +1,6 @@
-npx nano-staged
+pnpm exec nano-staged
 
 if git diff --cached --name-only | grep -q '^packages/bruno-sqlite/migrations/'; then
-  npm run schema --workspace=packages/bruno-sqlite --silent
+  pnpm --filter @usebruno/sqlite run schema --silent
   git add packages/bruno-sqlite/SCHEMA.md
 fi

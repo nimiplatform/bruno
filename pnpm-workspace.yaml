@@ -1,0 +1,51 @@
+packages:
+  - 'packages/bruno-app'
+  - 'packages/bruno-electron'
+  - 'packages/bruno-cli'
+  - 'packages/bruno-common'
+  - 'packages/bruno-converters'
+  - 'packages/bruno-schema'
+  - 'packages/bruno-schema-types'
+  - 'packages/bruno-query'
+  - 'packages/bruno-js'
+  - 'packages/bruno-lang'
+  - 'packages/bruno-mock-server'
+  - 'packages/bruno-tests'
+  - 'packages/bruno-toml'
+  - 'packages/bruno-graphql-docs'
+  - 'packages/bruno-requests'
+  - 'packages/bruno-filestore'
+  - 'packages/bruno-io'
+  - 'packages/bruno-sqlite'
+
+nodeLinker: hoisted
+linkWorkspacePackages: true
+useNodeVersion: 24.24.0
+
+onlyBuiltDependencies:
+  - electron
+  - esbuild
+  - '@lydell/node-pty'
+  - '@vscode/ripgrep-universal'
+  - native-reg
+  - protobufjs
+  - sharp
+
+overrides:
+  '@nimiplatform/app-shell': 'file:../../../nimi/.local/tarballs/nimiplatform-app-shell-0.26.0.tgz'
+  '@nimiplatform/app-tools': 'file:../../../nimi/.local/tarballs/nimiplatform-app-tools-0.17.0.tgz'
+  '@nimiplatform/kit': 'file:../../../nimi/.local/tarballs/nimiplatform-kit-0.26.0.tgz'
+  '@nimiplatform/sdk': 'file:../../../nimi/.local/tarballs/nimiplatform-sdk-0.26.0.tgz'
+  '@rspack/core': '1.7.12'
+  '@swc/plugin-styled-components': '12.19.0'
+  electron: '45.7.0'
+  axios: '1.21.0'
+  tar: '7.5.22'
+  'brace-expansion@5': '5.0.12'
+  rollup: '4.68.8'
+  pbkdf2: '3.1.7'
+  'swagger-ui-react>js-yaml': '4.3.2'
+  'httpsnippet>form-data': '4.0.6'
+  'jshint>lodash': '4.18.1'
+  'jshint>minimatch': '3.1.5'
+  'conf>json-schema-typed': '8.0.1'

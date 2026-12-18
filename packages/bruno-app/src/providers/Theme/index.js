@@ -19,11 +19,12 @@ const getEffectiveTheme = (storedTheme) => {
   return storedTheme;
 };
 
-// Helper: Apply theme class to root element
+// Helper: Apply theme class and Nimi shell tone to root element
 const applyThemeToRoot = (theme) => {
   const root = window.document.documentElement;
   root.classList.remove('light', 'dark');
   root.classList.add(theme);
+  root.style.setProperty('--nimi-shell-tone', theme);
 };
 
 export const ThemeContext = createContext();

@@ -4,7 +4,9 @@ import { forwardRef, useCallback, useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import { useDispatch, useSelector } from 'react-redux';
 
-import { savePreferences, showManageWorkspacePage, toggleSidebarCollapse } from 'providers/ReduxStore/slices/app';
+import { savePreferences, showAiSidebar, showManageWorkspacePage, toggleSidebarCollapse } from 'providers/ReduxStore/slices/app';
+import { toggleAiSidebar } from 'providers/ReduxStore/slices/chat';
+import IconSparkles from 'components/Icons/IconSparkles';
 import { setLocalStorageValue, SIDEBAR_COLLAPSED_KEY } from 'utils/common/localStorage';
 import { closeConsole, openConsole } from 'providers/ReduxStore/slices/logs';
 import { openWorkspaceDialog, switchWorkspace } from 'providers/ReduxStore/slices/workspaces/actions';
@@ -124,6 +126,7 @@ const AppTitleBar = () => {
   const preferences = useSelector((state) => state.app.preferences);
   const sidebarCollapsed = useSelector((state) => state.app.sidebarCollapsed);
   const isConsoleOpen = useSelector((state) => state.logs.isConsoleOpen);
+  const isAiSidebarOpen = useSelector((state) => state.chat.isOpen);
   const activeWorkspace = workspaces.find((w) => w.uid === activeWorkspaceUid);
 
   // Sort workspaces according to preferences
@@ -300,6 +303,17 @@ const AppTitleBar = () => {
         {/* Right section: Action buttons */}
         <div className="titlebar-right">
           <div className="titlebar-actions">
+            {/* Toggle AI Assistant */}
+            <ActionIcon
+              onClick={() => dispatch(isAiSidebarOpen ? toggleAiSidebar() : showAiSidebar())}
+              label="AI Assistant"
+              size="lg"
+              data-testid="ai-assistant-titlebar"
+              className={isAiSidebarOpen ? 'active' : ''}
+            >
+              <IconSparkles size={16} strokeWidth={1.5} />
+            </ActionIcon>
+
             {/* Toggle sidebar */}
             <ActionIcon
               onClick={handleToggleSidebar}

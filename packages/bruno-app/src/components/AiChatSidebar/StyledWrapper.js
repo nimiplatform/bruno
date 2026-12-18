@@ -836,6 +836,89 @@ const StyledWrapper = styled.div`
     }
   }
 
+  .request-draft-card {
+    margin-top: 10px;
+    padding: 10px 12px;
+    border: 1px solid ${(props) => props.theme.border.border1};
+    border-radius: 8px;
+    background: ${(props) => props.theme.background.surface0};
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+
+    .request-draft-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .request-draft-title {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .request-draft-url {
+      font-size: 12px;
+      font-weight: 500;
+      color: ${(props) => props.theme.text};
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .request-draft-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 11px;
+      color: ${(props) => props.theme.colors.text.muted};
+
+      span {
+        padding: 1px 6px;
+        border-radius: 4px;
+        background: ${(props) => props.theme.bg};
+        border: 1px solid ${(props) => props.theme.border.border1};
+      }
+    }
+
+    .request-draft-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .request-draft-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 5px 10px;
+      border-radius: 5px;
+      font-size: 11px;
+      font-weight: 500;
+      cursor: pointer;
+
+      &.primary {
+        border: 1px solid ${(props) => props.theme.button2.color.primary.border};
+        background: ${(props) => props.theme.button2.color.primary.bg};
+        color: ${(props) => props.theme.button2.color.primary.text};
+      }
+
+      &.secondary {
+        border: 1px solid ${(props) => props.theme.border.border1};
+        background: ${(props) => props.theme.bg};
+        color: ${(props) => props.theme.text};
+      }
+
+      &:hover {
+        opacity: 0.9;
+      }
+    }
+  }
+
   @keyframes fadeIn {
     from { opacity: 0; transform: translateY(10px); }
     to { opacity: 1; transform: translateY(0); }

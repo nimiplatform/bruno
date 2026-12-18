@@ -725,19 +725,17 @@ const CollectionHeader = ({ collection, isScratchCollection }) => {
                   <IconVariable size={16} strokeWidth={1.5} />
                 </ActionIcon>
               </ToolHint>
-              {isAiEnabled && (
-                <ToolHint text="AI Assistant" toolhintId="AiAssistantToolhintId" place="bottom">
-                  <ActionIcon
-                    onClick={() => dispatch(isAiSidebarOpen ? toggleAiSidebar() : showAiSidebar())}
-                    aria-label="AI Assistant"
-                    size="sm"
-                    data-testid="ai-assistant"
-                    className={isAiSidebarOpen ? 'active' : ''}
-                  >
-                    <IconSparkles size={16} strokeWidth={1.5} />
-                  </ActionIcon>
-                </ToolHint>
-              )}
+              <ToolHint text="AI Assistant" toolhintId="AiAssistantToolhintId" place="bottom">
+                <ActionIcon
+                  onClick={() => dispatch(isAiSidebarOpen ? toggleAiSidebar() : showAiSidebar())}
+                  aria-label="AI Assistant"
+                  size="sm"
+                  data-testid="ai-assistant"
+                  className={isAiSidebarOpen ? 'active' : ''}
+                >
+                  <IconSparkles size={16} strokeWidth={1.5} />
+                </ActionIcon>
+              </ToolHint>
               {collection.format === 'bru' && !migratePillDismissed && (
                 <div
                   className="migrate-yml-pill"

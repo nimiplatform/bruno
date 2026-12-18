@@ -117,7 +117,7 @@ const DiffView = ({ originalCode, newCode, onAccept, onReject, status, contentTy
         <button className="diff-btn reject" onClick={onReject} title="Dismiss changes">
           <IconX size={12} />
         </button>
-        <button className="diff-btn accept" onClick={onAccept} title="Apply changes" disabled={disableAccept}>
+        <button className="diff-btn accept" data-testid="ai-apply-code" onClick={onAccept} title="Apply changes" disabled={disableAccept}>
           <IconCheck size={12} /> Apply
         </button>
       </div>

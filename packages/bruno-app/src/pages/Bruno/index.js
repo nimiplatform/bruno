@@ -146,7 +146,7 @@ export default function Main() {
           {isAiSidebarOpen && activeCollection && isAiPoppedOut && (
             <AiChatPopout collection={activeCollection} />
           )}
-          {isAiSidebarOpen && activeCollection && !isAiPoppedOut && !showManageWorkspacePage && (
+          {isAiSidebarOpen && !isAiPoppedOut && (
             <AiChatSidebar collection={activeCollection} />
           )}
           {isVariablesSidebarOpen && variablesCollectionUid && !showManageWorkspacePage && (

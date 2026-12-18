@@ -9,6 +9,16 @@ import { pluginStyledComponents } from '@rsbuild/plugin-styled-components';
 import { pluginSass } from '@rsbuild/plugin-sass';
 import { pluginNodePolyfill } from '@rsbuild/plugin-node-polyfill';
 import { pluginRemoteImages } from './plugins/remote-images/index.mjs';
+import {
+  parseAppManifestV2,
+  projectShellBootstrapFromManifest
+} from '@nimiplatform/app-tools/vite';
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const brunoShellBootstrap = projectShellBootstrapFromManifest(
+  parseAppManifestV2(fs.readFileSync(path.join(repoRoot, 'nimi.app.yaml'), 'utf8')),
+  { carrier: 'native' }
+);
 
 const require = createRequire(import.meta.url);
 const swaggerUiDir = path.dirname(require.resolve('swagger-ui-react'));
@@ -48,7 +58,8 @@ export default defineConfig({
   ],
   source: {
     define: {
-      __BRUNO_BENCHMARK__: JSON.stringify(process.env.BRUNO_BENCHMARK === 'true')
+      __BRUNO_BENCHMARK__: JSON.stringify(process.env.BRUNO_BENCHMARK === 'true'),
+      __NIMI_APP_SHELL_BOOTSTRAP__: JSON.stringify(brunoShellBootstrap)
     },
     tsconfigPath: './jsconfig.json', // Specifies the path to the JavaScript/TypeScript configuration file,
     exclude: [
@@ -65,6 +76,9 @@ export default defineConfig({
       immutable$: swaggerImmutable,
       'script-api-manifest$': scriptApiManifest
     }
+  },
+  output: {
+    assetPrefix: process.env.NODE_ENV === 'production' ? './' : '/'
   },
   html: {
     title: 'Bruno'

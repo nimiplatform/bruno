@@ -4,6 +4,9 @@ import App from './pages/index';
 import { DndProvider } from 'react-dnd';
 import { HTML5Backend } from 'react-dnd-html5-backend';
 import DndTargetErrorGuard from 'components/DndTargetErrorGuard';
+import { initBrunoNimiShell } from 'nimi/runtime';
+
+initBrunoNimiShell();
 
 const rootElement = document.getElementById('root');
 

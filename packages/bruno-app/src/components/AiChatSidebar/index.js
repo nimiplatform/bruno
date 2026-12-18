@@ -30,7 +30,8 @@ import {
   refreshChatHistory,
   openConversation,
   removeConversation,
-  setMessageCodeStatus
+  setMessageCodeStatus,
+  markAiMessageDraftStatus
 } from 'providers/ReduxStore/slices/chat';
 import {
   updateAppCode,
@@ -38,6 +39,11 @@ import {
   updateRequestScript,
   updateResponseScript,
   updateRequestDocs,
+  updateRequestMethod,
+  requestUrlChanged,
+  setRequestHeaders,
+  updateRequestBodyMode,
+  updateRequestBody,
   updateFolderRequestScript,
   updateFolderResponseScript,
   updateFolderTests,
@@ -47,6 +53,9 @@ import {
   updateCollectionTests,
   updateCollectionDocs
 } from 'providers/ReduxStore/slices/collections';
+import { newHttpRequest, saveRequest } from 'providers/ReduxStore/slices/collections/actions';
+import toast from 'react-hot-toast';
+import { ASSISTANT_SLOT_ID } from 'nimi/runtime';
 import { showAiSidebar, updateIsDragging } from 'providers/ReduxStore/slices/app';
 import { findItemInCollection, findItemInCollectionByPathname, isItemAFolder, isItemARequest } from 'utils/collections';
 import { buildAiVariablesPayload, buildAiRequestsPayload, formatCopilotMultiplier, getAiStatus } from 'utils/ai';
@@ -221,33 +230,35 @@ const AiChatSidebar = ({ collection, variant = 'sidebar' }) => {
   const allChats = useSelector((state) => state.chat.chats);
   const tabs = useSelector((state) => state.tabs.tabs);
   const activeTabUid = useSelector((state) => state.tabs.activeTabUid);
+  const collections = useSelector((state) => state.collections.collections);
   const preferences = useSelector((state) => state.app.preferences);
   const aiEnabled = get(preferences, 'ai.enabled', false);
 
+  const effectiveTabUid = activeTabUid || '__workspace__';
+  const effectiveCollection = collection || (Array.isArray(collections) && collections.length > 0 ? collections[0] : null);
   const focusedTab = find(tabs, (t) => t.uid === activeTabUid);
 
   const activeItem = useMemo(() => {
-    if (!focusedTab || !collection) return null;
-    const found = findItemInCollection(collection, activeTabUid);
+    if (!focusedTab || !effectiveCollection) return null;
+    const found = findItemInCollection(effectiveCollection, activeTabUid);
     if (found) return found;
-    return focusedTab.pathname ? findItemInCollectionByPathname(collection, focusedTab.pathname) : null;
-  }, [focusedTab, collection, activeTabUid]);
+    return focusedTab.pathname ? findItemInCollectionByPathname(effectiveCollection, focusedTab.pathname) : null;
+  }, [focusedTab, effectiveCollection, activeTabUid]);
 
   const aiContext = useMemo(() => {
-    if (!focusedTab || !collection) return null;
     if (activeItem && (isItemARequest(activeItem) || activeItem.type === 'app')) {
       return { kind: 'request', item: activeItem, pathname: activeItem.pathname || '', name: activeItem.name || 'Untitled' };
     }
     if (activeItem && isItemAFolder(activeItem)) {
       return { kind: 'folder', folder: activeItem, pathname: activeItem.pathname || '', name: activeItem.name || 'Untitled' };
     }
-    // Anything else (collection-settings, runner, variables, openapi-sync,
-    // .js files in File Mode …) falls back to the collection root so the AI
-    // button always opens a useful chat instead of a no-op.
-    return { kind: 'collection', pathname: collection.pathname || '', name: collection.name || 'Untitled Collection' };
-  }, [focusedTab, collection, activeItem]);
+    if (effectiveCollection) {
+      return { kind: 'collection', pathname: effectiveCollection.pathname || '', name: effectiveCollection.name || 'Untitled Collection' };
+    }
+    return { kind: 'workspace', pathname: '', name: 'API Architect' };
+  }, [effectiveCollection, activeItem]);
 
-  const currentChat = allChats[activeTabUid] || { messages: [], isLoading: false, error: null, historyList: [] };
+  const currentChat = allChats[effectiveTabUid] || { messages: [], isLoading: false, error: null, historyList: [] };
   const { messages, isLoading, error, historyList, conversationId } = currentChat;
 
   useEffect(() => {
@@ -298,6 +309,7 @@ const AiChatSidebar = ({ collection, variant = 'sidebar' }) => {
   }, [aiContext?.kind, activeItem]);
 
   const requestMethod = useMemo(() => {
+    if (aiContext?.kind === 'workspace') return 'API';
     if (aiContext?.kind === 'folder') return 'FOLDER';
     if (aiContext?.kind === 'collection') return 'ROOT';
     if (!activeItem) return 'GET';
@@ -347,27 +359,27 @@ const AiChatSidebar = ({ collection, variant = 'sidebar' }) => {
   // auto-replace it.
   const restoredOnceRef = useRef({});
   useEffect(() => {
-    if (!isOpen || !aiContext || !collection) return;
+    if (!isOpen || !aiContext || !effectiveCollection) return;
     dispatch(setChatBinding({
-      tabUid: activeTabUid,
+      tabUid: effectiveTabUid,
       pathname: aiContext.pathname,
-      collectionUid: collection.uid,
+      collectionUid: effectiveCollection.uid,
       contentType
     }));
-    dispatch(refreshChatHistory(activeTabUid));
-  }, [isOpen, aiContext?.pathname, collection?.uid, activeTabUid, contentType, dispatch]);
+    dispatch(refreshChatHistory(effectiveTabUid));
+  }, [isOpen, aiContext?.pathname, effectiveCollection?.uid, effectiveTabUid, contentType, dispatch]);
 
   // First-open restore: if this tab has no conversation yet and there's a
   // saved one for the same file, load the most recent.
   useEffect(() => {
-    if (!isOpen || !activeTabUid) return;
-    if (restoredOnceRef.current[activeTabUid]) return;
+    if (!isOpen || !effectiveTabUid) return;
+    if (restoredOnceRef.current[effectiveTabUid]) return;
     if (currentChat.conversationId) return;
     if (currentChat.messages?.length > 0) return;
     if (!historyList || historyList.length === 0) return;
-    restoredOnceRef.current[activeTabUid] = true;
-    dispatch(openConversation(activeTabUid, historyList[0].id));
-  }, [isOpen, activeTabUid, currentChat.conversationId, currentChat.messages?.length, historyList, dispatch]);
+    restoredOnceRef.current[effectiveTabUid] = true;
+    dispatch(openConversation(effectiveTabUid, historyList[0].id));
+  }, [isOpen, effectiveTabUid, currentChat.conversationId, currentChat.messages?.length, historyList, dispatch]);
 
   const allContent = useMemo(() => {
     if (!aiContext) return {};
@@ -393,15 +405,17 @@ const AiChatSidebar = ({ collection, variant = 'sidebar' }) => {
         'docs': get(root, 'docs', '')
       };
     }
-    // collection
-    const root = collection?.draft?.root || collection?.root || {};
-    return {
-      'tests': get(root, 'request.tests', ''),
-      'pre-request': get(root, 'request.script.req', ''),
-      'post-response': get(root, 'request.script.res', ''),
-      'docs': get(root, 'docs', '')
-    };
-  }, [aiContext, collection?.draft?.root, collection?.root]);
+    if (aiContext.kind === 'collection' && effectiveCollection) {
+      const root = effectiveCollection?.draft?.root || effectiveCollection?.root || {};
+      return {
+        'tests': get(root, 'request.tests', ''),
+        'pre-request': get(root, 'request.script.req', ''),
+        'post-response': get(root, 'request.script.res', ''),
+        'docs': get(root, 'docs', '')
+      };
+    }
+    return {};
+  }, [aiContext, effectiveCollection?.draft?.root, effectiveCollection?.root]);
 
   const currentContent = allContent[contentType] || '';
 
@@ -552,7 +566,7 @@ const AiChatSidebar = ({ collection, variant = 'sidebar' }) => {
 
   const handleSubmit = async (e) => {
     e?.preventDefault();
-    if (!input.trim() || isLoading || availableModels.length === 0) return;
+    if (!input.trim() || isLoading) return;
 
     const text = input.trim();
     setInput('');
@@ -561,7 +575,23 @@ const AiChatSidebar = ({ collection, variant = 'sidebar' }) => {
 
     try {
       const modelFormat = selectedModelEntry?.apiFormat || null;
-      await dispatch(sendAiMessage(activeTabUid, text, allContent, requestContext, selectedModel, modelFormat, contentType, aiVariables, appEnabled, aiRequests));
+      const result = await dispatch(sendAiMessage(
+        effectiveTabUid,
+        text,
+        allContent,
+        requestContext,
+        selectedModel || 'nimi:assistant',
+        modelFormat,
+        contentType,
+        aiVariables,
+        appEnabled,
+        aiRequests
+      ));
+      if (result?.connectionRequired) {
+        setInput(text);
+        setProcessingStage(null);
+        return;
+      }
       setProcessingStage('applying');
       setTimeout(() => setProcessingStage(null), 500);
     } catch (err) {
@@ -578,8 +608,91 @@ const AiChatSidebar = ({ collection, variant = 'sidebar' }) => {
   };
 
   const handleStop = () => {
-    dispatch(stopAiStream(activeTabUid));
+    dispatch(stopAiStream(effectiveTabUid));
     setProcessingStage(null);
+  };
+
+  const handleApplyRequestDraft = async (draft, messageIndex) => {
+    if (!draft) return;
+
+    if (aiContext?.kind === 'request' && activeItem && effectiveCollection) {
+      const base = { itemUid: activeItem.uid, collectionUid: effectiveCollection.uid };
+      if (draft.method) {
+        dispatch(updateRequestMethod({ ...base, method: draft.method, methodType: 'standard' }));
+      }
+      if (draft.url) {
+        dispatch(requestUrlChanged({ ...base, url: draft.url }));
+      }
+      if (Array.isArray(draft.headers) && draft.headers.length > 0) {
+        dispatch(setRequestHeaders({ ...base, headers: draft.headers }));
+      }
+      if (draft.bodyMode) {
+        dispatch(updateRequestBodyMode({ ...base, mode: draft.bodyMode }));
+      }
+      if (typeof draft.body === 'string') {
+        dispatch(updateRequestBody({ ...base, content: draft.body }));
+      }
+      if (draft.tests) {
+        dispatch(updateRequestTests({ ...base, tests: draft.tests }));
+      }
+      if (draft.preRequestScript) {
+        dispatch(updateRequestScript({ ...base, script: draft.preRequestScript }));
+      }
+      if (draft.postResponseScript) {
+        dispatch(updateResponseScript({ ...base, script: draft.postResponseScript }));
+      }
+      if (draft.docs) {
+        dispatch(updateRequestDocs({ ...base, docs: draft.docs }));
+      }
+      dispatch(markAiMessageDraftStatus({ tabUid: effectiveTabUid, messageIndex, status: 'applied' }));
+      toast.success('Applied generated changes to request');
+      return;
+    }
+
+    if (effectiveCollection && draft.url) {
+      try {
+        const reqName = draft.name || 'AI Generated Request';
+        const bodyMode = draft.bodyMode || (draft.body ? 'json' : 'none');
+        await dispatch(newHttpRequest({
+          requestName: reqName,
+          filename: reqName.replace(/[<>:"/\\|?*]+/g, '-'),
+          requestType: 'http-request',
+          requestUrl: draft.url,
+          requestMethod: draft.method || 'GET',
+          collectionUid: effectiveCollection.uid,
+          headers: (draft.headers || []).map((h) => ({
+            name: h.name,
+            value: h.value,
+            enabled: h.enabled !== false
+          })),
+          body: {
+            mode: bodyMode,
+            json: bodyMode === 'json' ? (draft.body || '') : null,
+            text: bodyMode === 'text' ? (draft.body || '') : null,
+            xml: bodyMode === 'xml' ? (draft.body || '') : null,
+            sparql: null,
+            multipartForm: [],
+            formUrlEncoded: [],
+            file: []
+          }
+        }));
+        dispatch(markAiMessageDraftStatus({ tabUid: effectiveTabUid, messageIndex, status: 'applied' }));
+        toast.success(`Created request "${reqName}" in ${effectiveCollection.name}`);
+      } catch (err) {
+        toast.error(err?.message || 'Failed to create request in collection');
+      }
+      return;
+    }
+
+    toast.error('Open a collection or request tab to apply generated request changes');
+  };
+
+  const handleSaveActiveRequest = () => {
+    if (!activeItem || !effectiveCollection) {
+      toast.error('No active request to save');
+      return;
+    }
+    dispatch(saveRequest(activeItem.uid, effectiveCollection.uid));
   };
 
   const handleApplyCode = (code, originalCode, messageIndex, msgContentType, writeIndex) => {
@@ -594,8 +707,8 @@ const AiChatSidebar = ({ collection, variant = 'sidebar' }) => {
       return;
     }
 
-    if (aiContext.kind === 'request') {
-      const payload = { itemUid: aiContext.item.uid, collectionUid: collection.uid };
+    if (aiContext.kind === 'request' && effectiveCollection) {
+      const payload = { itemUid: aiContext.item.uid, collectionUid: effectiveCollection.uid };
       switch (targetType) {
         case 'tests': dispatch(updateRequestTests({ ...payload, tests: code })); break;
         case 'pre-request': dispatch(updateRequestScript({ ...payload, script: code })); break;
@@ -603,8 +716,8 @@ const AiChatSidebar = ({ collection, variant = 'sidebar' }) => {
         case 'docs': dispatch(updateRequestDocs({ ...payload, docs: code })); break;
         default: dispatch(updateAppCode({ ...payload, code })); break;
       }
-    } else if (aiContext.kind === 'folder') {
-      const payload = { folderUid: aiContext.folder.uid, collectionUid: collection.uid };
+    } else if (aiContext.kind === 'folder' && effectiveCollection) {
+      const payload = { folderUid: aiContext.folder.uid, collectionUid: effectiveCollection.uid };
       switch (targetType) {
         case 'tests': dispatch(updateFolderTests({ ...payload, tests: code })); break;
         case 'pre-request': dispatch(updateFolderRequestScript({ ...payload, script: code })); break;
@@ -614,8 +727,8 @@ const AiChatSidebar = ({ collection, variant = 'sidebar' }) => {
         // marking the diff accepted when nothing was dispatched.
         default: return;
       }
-    } else {
-      const payload = { collectionUid: collection.uid };
+    } else if (effectiveCollection) {
+      const payload = { collectionUid: effectiveCollection.uid };
       switch (targetType) {
         case 'tests': dispatch(updateCollectionTests({ ...payload, tests: code })); break;
         case 'pre-request': dispatch(updateCollectionRequestScript({ ...payload, script: code })); break;
@@ -623,10 +736,12 @@ const AiChatSidebar = ({ collection, variant = 'sidebar' }) => {
         case 'docs': dispatch(updateCollectionDocs({ ...payload, docs: code })); break;
         default: return;
       }
+    } else {
+      return;
     }
 
     dispatch(setMessageCodeStatus({
-      tabUid: activeTabUid,
+      tabUid: effectiveTabUid,
       messageIndex,
       status: 'accepted',
       writeIndex
@@ -635,7 +750,7 @@ const AiChatSidebar = ({ collection, variant = 'sidebar' }) => {
 
   const handleRejectCode = (messageIndex, writeIndex) => {
     dispatch(setMessageCodeStatus({
-      tabUid: activeTabUid,
+      tabUid: effectiveTabUid,
       messageIndex,
       status: 'rejected',
       writeIndex
@@ -644,19 +759,19 @@ const AiChatSidebar = ({ collection, variant = 'sidebar' }) => {
 
   const handleNewChat = () => {
     setHistoryOpen(false);
-    restoredOnceRef.current[activeTabUid] = true; // suppress restore
-    dispatch(startNewConversation({ tabUid: activeTabUid, contentType }));
+    restoredOnceRef.current[effectiveTabUid] = true; // suppress restore
+    dispatch(startNewConversation({ tabUid: effectiveTabUid, contentType }));
     textareaRef.current?.focus();
   };
 
   const handlePickConversation = (id) => {
     setHistoryOpen(false);
-    restoredOnceRef.current[activeTabUid] = true;
-    dispatch(openConversation(activeTabUid, id));
+    restoredOnceRef.current[effectiveTabUid] = true;
+    dispatch(openConversation(effectiveTabUid, id));
   };
 
   const handleDeleteConversation = (id) => {
-    dispatch(removeConversation(activeTabUid, id));
+    dispatch(removeConversation(effectiveTabUid, id));
   };
 
   const handleClose = () => dispatch(closeAiSidebar());
@@ -840,6 +955,54 @@ const AiChatSidebar = ({ collection, variant = 'sidebar' }) => {
                 />
               )}
 
+              {!isStreaming && msg.requestDraft && (
+                <div className="request-draft-card" data-testid="ai-request-draft-card">
+                  <div className="request-draft-header">
+                    <div className="request-draft-title">
+                      {msg.requestDraft.method && (
+                        <span className={`header-method method-${msg.requestDraft.method.toLowerCase()}`}>
+                          {msg.requestDraft.method}
+                        </span>
+                      )}
+                      <span className="request-draft-url">
+                        {msg.requestDraft.url || msg.requestDraft.name || 'Generated Request Changes'}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="request-draft-meta">
+                    {Array.isArray(msg.requestDraft.headers) && msg.requestDraft.headers.length > 0 && (
+                      <span>{msg.requestDraft.headers.length} header{msg.requestDraft.headers.length === 1 ? '' : 's'}</span>
+                    )}
+                    {msg.requestDraft.body && <span>Body ({msg.requestDraft.bodyMode || 'json'})</span>}
+                    {msg.requestDraft.tests && <span>Tests</span>}
+                    {msg.requestDraft.preRequestScript && <span>Pre-request</span>}
+                    {msg.requestDraft.postResponseScript && <span>Post-response</span>}
+                    {msg.requestDraft.docs && <span>Docs</span>}
+                  </div>
+                  <div className="request-draft-actions">
+                    <button
+                      type="button"
+                      className="request-draft-btn primary"
+                      data-testid="ai-apply-request"
+                      onClick={() => handleApplyRequestDraft(msg.requestDraft, index)}
+                    >
+                      <IconCheck size={12} />
+                      {msg.draftStatus === 'applied' ? 'Applied to Request' : 'Apply to Request'}
+                    </button>
+                    {activeItem && effectiveCollection && (
+                      <button
+                        type="button"
+                        className="request-draft-btn secondary"
+                        data-testid="ai-save-request"
+                        onClick={handleSaveActiveRequest}
+                      >
+                        Save (.bru)
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {!isStreaming && msg.cancelled && (
                 <div className="message-cancelled"><em>Cancelled</em></div>
               )}
@@ -851,12 +1014,32 @@ const AiChatSidebar = ({ collection, variant = 'sidebar' }) => {
   };
 
   const renderEmptyState = () => {
-    const suggestions = SUGGESTIONS_BY_TYPE[contentType] || SUGGESTIONS_BY_TYPE.app;
+    const architectSuggestions = [
+      {
+        label: 'Generate HTTP request',
+        prompt: 'Generate a POST https://jsonplaceholder.typicode.com/posts JSON request with Content-Type header, sample title and body payload, and Bruno tests asserting status 201 and an id field.'
+      },
+      {
+        label: 'Write Bruno tests',
+        prompt: 'Write Bruno test() assertions verifying status code, response body structure, and response time for this request.'
+      },
+      {
+        label: 'Explain response & errors',
+        prompt: 'Explain the last HTTP response status, headers, and payload structure, and diagnose any potential issues.'
+      },
+      {
+        label: 'Response to TypeScript & Zod',
+        prompt: 'Convert this API response into TypeScript interfaces and a Zod validation schema.'
+      }
+    ];
+    const suggestions = aiContext?.kind === 'request' && (contentType === 'pre-request' || contentType === 'post-response')
+      ? (SUGGESTIONS_BY_TYPE[contentType] || architectSuggestions)
+      : architectSuggestions;
     return (
       <div className="empty-state">
         <div className="empty-icon"><IconSparkles size={20} /></div>
         <h3>AI Assistant</h3>
-        <p>Ask me to generate or modify code, tests, scripts, and docs.</p>
+        <p>Generate requests from natural language, cURL, or OpenAPI, write tests, explain responses, or derive TypeScript/Zod types.</p>
         <div className="suggestions">
           <p className="suggestions-title">Try asking:</p>
           <div className="suggestion-chips">
@@ -872,9 +1055,11 @@ const AiChatSidebar = ({ collection, variant = 'sidebar' }) => {
   };
 
   if (!isOpen) return null;
-  if (!aiContext) return null;
 
-  const placeholders = PLACEHOLDER_BY_TYPE[contentType] || PLACEHOLDER_BY_TYPE.app;
+  const placeholders = PLACEHOLDER_BY_TYPE[contentType] || {
+    empty: 'Describe a request, paste cURL/OpenAPI, or ask for tests...',
+    filled: 'Ask to refine this request, tests, or scripts...'
+  };
   const placeholder = currentContent ? placeholders.filled : placeholders.empty;
   const historyCount = historyList?.length || 0;
 
@@ -979,60 +1164,51 @@ const AiChatSidebar = ({ collection, variant = 'sidebar' }) => {
         </div>
 
         <div className="ai-sidebar-input">
-          {availableModels.length === 0 ? (
-            <div className="no-models-warning">
-              No AI models available. Configure a provider and enable models in Preferences &gt; AI.
-            </div>
-          ) : (
-            <div className="input-container">
-              <textarea
-                ref={textareaRef}
-                data-testid="ai-sidebar-prompt-input"
-                value={input}
-                onChange={handleTextareaChange}
-                onKeyDown={handleKeyDown}
-                placeholder={placeholder}
-                disabled={isLoading}
-                rows={1}
-              />
-              <div className="input-actions">
-                <div className="model-selector">
-                  <MenuDropdown
-                    items={modelMenuItems}
-                    placement="top-start"
-                    selectedItemId={selectedModel}
-                    showGroupDividers={false}
-                    groupStyle="select"
-                  >
-                    <ModelSelectorTrigger />
-                  </MenuDropdown>
-                </div>
-                {isLoading ? (
-                  <Button
-                    variant="filled"
-                    color="danger"
-                    size="xs"
-                    rounded="sm"
-                    icon={<IconPlayerStop size={12} />}
-                    onClick={handleStop}
-                    title="Stop generating"
-                  >
-                    Stop
-                  </Button>
-                ) : (
-                  <button
-                    className="send-btn"
-                    data-testid="ai-sidebar-send"
-                    onClick={handleSubmit}
-                    title="Send (Enter)"
-                    disabled={!input.trim()}
-                  >
-                    Send <IconCornerDownLeft size={12} />
-                  </button>
-                )}
+          <div className="input-container">
+            <textarea
+              ref={textareaRef}
+              data-testid="ai-sidebar-prompt-input"
+              value={input}
+              onChange={handleTextareaChange}
+              onKeyDown={handleKeyDown}
+              placeholder={placeholder}
+              disabled={isLoading}
+              rows={1}
+            />
+            <div className="input-actions">
+              <div className="model-selector">
+                <nimi-model-pill
+                  slot-id="assistant"
+                  data-testid="nimi-assistant-model-pill"
+                >
+                </nimi-model-pill>
               </div>
+              {isLoading ? (
+                <Button
+                  variant="filled"
+                  color="danger"
+                  size="xs"
+                  rounded="sm"
+                  data-testid="ai-sidebar-stop"
+                  icon={<IconPlayerStop size={12} />}
+                  onClick={handleStop}
+                  title="Stop generating"
+                >
+                  Stop
+                </Button>
+              ) : (
+                <button
+                  className="send-btn"
+                  data-testid="ai-sidebar-send"
+                  onClick={handleSubmit}
+                  title="Send (Enter)"
+                  disabled={!input.trim()}
+                >
+                  Send <IconCornerDownLeft size={12} />
+                </button>
+              )}
             </div>
-          )}
+          </div>
         </div>
       </div>
     </StyledWrapper>

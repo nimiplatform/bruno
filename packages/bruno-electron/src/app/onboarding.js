@@ -23,9 +23,13 @@ ipcMain.on('main:workspaces-ready', (mainWindow) => {
  */
 async function importSampleCollection(collectionLocation, mainWindow) {
   // Handle both development and production paths
+  const devCandidates = [
+    path.join(__dirname, '../../resources/data/sample-collection.json'),
+    path.join(app.getAppPath(), 'resources', 'data', 'sample-collection.json')
+  ];
   const sampleCollectionPath = app.isPackaged
     ? path.join(process.resourcesPath, 'data', 'sample-collection.json')
-    : path.join(app.getAppPath(), 'resources', 'data', 'sample-collection.json');
+    : (devCandidates.find((candidate) => fs.existsSync(candidate)) || devCandidates[0]);
 
   if (!fs.existsSync(sampleCollectionPath)) {
     throw new Error(`Sample collection file not found at: ${sampleCollectionPath}`);

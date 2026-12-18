@@ -1,6 +1,14 @@
 {
   "name": "usebruno",
+  "version": "2.0.0",
+  "license": "MIT",
+  "author": "Anoop M D and Bruno contributors",
   "private": true,
+  "main": "dist-electron/main.js",
+  "packageManager": "pnpm@10.34.9",
+  "engines": {
+    "node": ">=24.24.0 <25.0.0"
+  },
   "workspaces": [
     "packages/bruno-app",
     "packages/bruno-electron",
@@ -23,12 +31,15 @@
   ],
   "homepage": "https://usebruno.com",
   "devDependencies": {
+    "@electron/packager": "^20.3.0",
     "@eslint/compat": "^1.3.2",
     "@faker-js/faker": "^7.6.0",
     "@jest/globals": "^29.2.0",
     "@lerna-lite/cli": "^4.11.2",
     "@lerna-lite/publish": "^4.11.2",
     "@lerna-lite/version": "^4.11.2",
+    "@nimiplatform/app-tools": "^0.17.0",
+    "@nimiplatform/nimi-coding": "0.7.1",
     "@playwright/test": "1.63.0",
     "@rollup/plugin-json": "^6.1.0",
     "@stylistic/eslint-plugin": "^5.3.1",
@@ -41,6 +52,8 @@
     "adm-zip": "0.6.1",
     "concurrently": "^8.2.2",
     "cross-env": "10.1.0",
+    "electron": "45.7.0",
+    "esbuild": "^0.28.2",
     "eslint": "^9.39.4",
     "eslint-plugin-diff": "^2.0.3",
     "eslint-plugin-react-hooks": "^7.1.1",
@@ -52,43 +65,55 @@
     "nano-staged": "^0.8.0",
     "node-addon-api": "^4.3.0",
     "playwright": "1.63.0",
+    "pngjs": "^7.0.0",
     "pretty-quick": "^3.1.3",
     "randomstring": "^1.2.2",
     "rimraf": "^6.0.1",
     "ts-jest": "^29.2.6"
   },
   "scripts": {
+    "postinstall": "install-electron --no",
     "setup": "node ./scripts/setup.js",
-    "watch:converters": "npm run watch --workspace=packages/bruno-converters",
-    "dev": "node ./scripts/dev.js",
-    "watch": "npm run dev:watch",
+    "watch:converters": "pnpm --dir packages/bruno-converters run watch",
+    "dev": "nimi-app dev --shell electron",
+    "dev:shell": "nimi-app dev",
+    "dev:electron": "nimi-app dev --shell electron",
+    "dev:renderer": "node scripts/dev-renderer.mjs",
+    "watch": "pnpm run dev:watch",
     "dev:watch": "node ./scripts/dev-hot-reload.js",
-    "dev:web": "npm run dev --workspace=packages/bruno-app",
-    "build:web": "npm run build --workspace=packages/bruno-app",
-    "dev:electron": "npm run dev --workspace=packages/bruno-electron",
-    "dev:electron:debug": "npm run debug --workspace=packages/bruno-electron",
-    "storybook": "npm run storybook --workspace=packages/bruno-app",
-    "build:bruno-common": "npm run build --workspace=packages/bruno-common",
-    "build:bruno-requests": "npm run build --workspace=packages/bruno-requests",
-    "build:bruno-filestore": "npm run build --workspace=packages/bruno-filestore",
-    "build:bruno-io": "npm run build --workspace=packages/bruno-io",
-    "build:bruno-sqlite": "npm run build --workspace=packages/bruno-sqlite",
-    "build:bruno-converters": "npm run build --workspace=packages/bruno-converters",
-    "build:bruno-query": "npm run build --workspace=packages/bruno-query",
-    "build:graphql-docs": "npm run build --workspace=packages/bruno-graphql-docs",
-    "build:schema-types": "npm run build --workspace=packages/bruno-schema-types",
-    "generate:script-api": "npm run generate:script-api --workspace=packages/bruno-js -- --manifest-out packages/bruno-app/src/utils/codemirror/generated/script-api-manifest.json",
-    "generate:script-api-manifest": "npm run generate:script-api --workspace=packages/bruno-js -- --manifest-only --manifest-out packages/bruno-app/src/utils/codemirror/generated/script-api-manifest.json",
-    "build:electron": "node ./scripts/build-electron.js",
-    "build:electron:benchmark": "cross-env BRUNO_BENCHMARK=true npm run build:benchmark --workspace=packages/bruno-app && cross-env BRUNO_BENCHMARK=true node scripts/build-electron.js",
+    "dev:web": "pnpm --dir packages/bruno-app run dev",
+    "build": "pnpm run build:packages && pnpm run build:web && pnpm run build:electron",
+    "build:packages": "node ./scripts/build-packages.mjs",
+    "build:web": "pnpm --dir packages/bruno-app run build",
+    "build:electron": "node ./scripts/build-electron-host.mjs",
+    "build:electron:production": "node ./scripts/build-electron-production.mjs",
+    "build:electron:windows": "node ./scripts/build-electron-production.mjs --target=windows-x86_64",
+    "build:electron:macos": "node ./scripts/build-electron-production.mjs --target=macos-aarch64",
+    "test:app": "node --test tests/nimi/*.test.mjs",
+    "check": "nimi-app check",
+    "sync": "nimi-app sync",
+    "pack": "nimi-app pack",
+    "storybook": "pnpm --dir packages/bruno-app run storybook",
+    "build:bruno-common": "pnpm --dir packages/bruno-common run build",
+    "build:bruno-requests": "pnpm --dir packages/bruno-requests run build",
+    "build:bruno-filestore": "pnpm --dir packages/bruno-filestore run build",
+    "build:bruno-io": "pnpm --dir packages/bruno-io run build",
+    "build:bruno-sqlite": "pnpm --dir packages/bruno-sqlite run build",
+    "build:bruno-converters": "pnpm --dir packages/bruno-converters run build",
+    "build:bruno-query": "pnpm --dir packages/bruno-query run build",
+    "build:graphql-docs": "pnpm --dir packages/bruno-graphql-docs run build",
+    "build:schema-types": "pnpm --dir packages/bruno-schema-types run build",
+    "generate:script-api": "pnpm --dir packages/bruno-js run generate:script-api -- --manifest-out packages/bruno-app/src/utils/codemirror/generated/script-api-manifest.json",
+    "generate:script-api-manifest": "pnpm --dir packages/bruno-js run generate:script-api -- --manifest-only --manifest-out packages/bruno-app/src/utils/codemirror/generated/script-api-manifest.json",
+    "build:electron:benchmark": "cross-env BRUNO_BENCHMARK=true pnpm --dir packages/bruno-app run build:benchmark && cross-env BRUNO_BENCHMARK=true node scripts/build-electron.js",
     "build:electron:mac": "./scripts/build-electron.sh mac",
     "build:electron:win": "./scripts/build-electron.sh win",
     "build:electron:linux": "./scripts/build-electron.sh linux",
     "build:electron:deb": "./scripts/build-electron.sh deb",
     "build:electron:rpm": "./scripts/build-electron.sh rpm",
     "build:electron:snap": "./scripts/build-electron.sh snap",
-    "watch:common": "npm run watch --workspace=packages/bruno-common",
-    "watch:requests": "npm run watch --workspace=packages/bruno-requests",
+    "watch:common": "pnpm --dir packages/bruno-common run watch",
+    "watch:requests": "pnpm --dir packages/bruno-requests run watch",
     "test:codegen": "node e2e/playwright/codegen.ts",
     "test:e2e": "playwright test --project=default --project=system-pac --project=mock-server",
     "test:e2e:ssl": "playwright test --project=ssl",
@@ -98,53 +123,21 @@
     "test:e2e:http2": "playwright test --project=http2",
     "test:e2e:sanity": "playwright test --project=default --project=system-pac --grep @sanity",
     "test:benchmark": "playwright test --config=playwright.benchmark.config.ts",
-    "lint": "cross-env NODE_OPTIONS=\"--max_old_space_size=4096\" npx eslint",
-    "lint:fix": "cross-env NODE_OPTIONS=\"--max_old_space_size=4096\" npx eslint --fix",
+    "lint": "cross-env NODE_OPTIONS=\"--max_old_space_size=4096\" pnpm exec eslint",
+    "lint:fix": "cross-env NODE_OPTIONS=\"--max_old_space_size=4096\" pnpm exec eslint --fix",
     "prepare": "husky",
-    "version:bump": "npx lerna version --no-private --exact --dry-run",
-    "version:since:last": "npx lerna publish from-package --dry-run"
+    "version:bump": "pnpm exec lerna version --no-private --exact --dry-run",
+    "version:since:last": "pnpm exec lerna publish from-package --dry-run"
   },
   "nano-staged": {
     "*.{js,ts,jsx}": [
-      "npm run lint:fix"
+      "pnpm run lint:fix"
     ]
   },
-  "overrides": {
-    "axios": "1.21.0",
-    "tar": "7.5.22",
-    "app-builder-lib": {
-      "tar": "7.5.22"
-    },
-    "@mapbox/node-pre-gyp": {
-      "tar": "7.5.22"
-    },
-    "brace-expansion@5": "5.0.12",
-    "minimatch@10": {
-      "brace-expansion": "5.0.12"
-    },
-    "rollup": "4.68.8",
-    "pbkdf2": "3.1.7",
-    "@prantlf/jsonlint": {
-      "ajv": "8.18.0",
-      "diff": "5.2.2"
-    },
-    "swagger-ui-react": {
-      "js-yaml": "4.3.2"
-    },
-    "httpsnippet": {
-      "form-data": "4.0.6"
-    },
-    "jshint": {
-      "lodash": "4.18.1",
-      "minimatch": "3.1.5"
-    },
-    "electron-store": {
-      "conf": {
-        "json-schema-typed": "8.0.1"
-      }
-    }
-  },
   "dependencies": {
+    "@nimiplatform/app-shell": "^0.26.0",
+    "@nimiplatform/kit": "^0.26.0",
+    "@nimiplatform/sdk": "^0.26.0",
     "ajv": "^8.18.0",
     "git-url-parse": "^14.1.0"
   }

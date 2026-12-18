@@ -7,6 +7,11 @@ import {
   loadConversation,
   deleteConversation
 } from 'utils/ai/chat-store';
+import {
+  ASSISTANT_SLOT_ID,
+  brunoNimiAi,
+  buildApiArchitectMessages
+} from 'nimi/runtime';
 
 const initialState = {
   isOpen: false,
@@ -126,7 +131,7 @@ export const chatSlice = createSlice({
       }
     },
     finalizeAiStreamingMessage: (state, action) => {
-      const { tabUid, content, code, originalCode, contentType, writes, cancelled } = action.payload;
+      const { tabUid, content, code, originalCode, contentType, writes, requestDraft, cancelled } = action.payload;
       const chat = state.chats[tabUid];
       const last = chat?.messages[chat.messages.length - 1];
       if (last?.role === 'assistant') {
@@ -135,8 +140,31 @@ export const chatSlice = createSlice({
         last.originalCode = originalCode;
         last.contentType = contentType || 'app';
         last.writes = writes || null;
+        last.requestDraft = requestDraft || null;
         last.isStreaming = false;
         last.cancelled = Boolean(cancelled);
+      }
+    },
+    rollbackPendingAiTurn: (state, action) => {
+      const { tabUid } = action.payload;
+      const chat = state.chats[tabUid];
+      if (!chat || chat.messages.length === 0) return;
+      const last = chat.messages[chat.messages.length - 1];
+      if (last?.role === 'assistant' && last.isStreaming) {
+        chat.messages.pop();
+        if (chat.messages[chat.messages.length - 1]?.role === 'user') {
+          chat.messages.pop();
+        }
+      }
+      chat.isLoading = false;
+      chat.currentRequestId = null;
+      chat.error = null;
+    },
+    markAiMessageDraftStatus: (state, action) => {
+      const { tabUid, messageIndex, status } = action.payload;
+      const message = state.chats[tabUid]?.messages[messageIndex];
+      if (message?.role === 'assistant') {
+        message.draftStatus = status;
       }
     },
     markAiMessageCodeStatus: (state, action) => {
@@ -188,6 +216,8 @@ export const {
   addAiToolActivity,
   markAiToolActivityDone,
   finalizeAiStreamingMessage,
+  rollbackPendingAiTurn,
+  markAiMessageDraftStatus,
   markAiMessageCodeStatus,
   setChatHistoryList,
   replaceChatMessages
@@ -276,11 +306,110 @@ export const sendAiMessage = (
     .filter((m) => !m.isStreaming)
     .map((m) => ({ role: m.role, content: m.content }));
 
+  // Default path: Nimi Runtime AI (`assistant` slot) via on-demand `requireNimiRuntime`.
+  // Only fall back to legacy Electron BYOK IPC if the user explicitly picked a custom BYOK model.
+  const useNimiRuntime = !model || model === 'auto' || model === 'nimi:assistant';
+
   dispatch(addAiMessage({ tabUid, message: { role: 'user', content: userMessage }, timestamp: now }));
   dispatch(addAiMessage({ tabUid, message: { role: 'assistant', content: '', isStreaming: true }, timestamp: now }));
   dispatch(setAiLoading({ tabUid, isLoading: true }));
   dispatch(setCurrentRequestId({ tabUid, requestId }));
   dispatch(setAiError({ tabUid, error: null }));
+
+  if (useNimiRuntime) {
+    const normalizedContent = typeof allContent === 'object' && allContent
+      ? allContent
+      : { [contentType]: allContent || '' };
+
+    const nimiMessages = buildApiArchitectMessages({
+      userMessage,
+      history: priorMessages,
+      requestContext,
+      allContent: normalizedContent,
+      variables,
+      activeContentType: contentType
+    });
+
+    const result = await brunoNimiAi.streamTurn({
+      requestId,
+      messages: nimiMessages,
+      feature: 'AI Assistant',
+      slotId: ASSISTANT_SLOT_ID,
+      onDelta: (_delta, fullText) => {
+        dispatch(updateAiStreamingMessage({ tabUid, content: fullText }));
+      },
+      onConnectionRequired: () => {
+        dispatch(rollbackPendingAiTurn({ tabUid }));
+      },
+      onComplete: async ({ text, requestDraft }) => {
+        const original = normalizedContent[contentType] || '';
+        const writes = [];
+        if (requestDraft?.tests) {
+          writes.push({ type: 'tests', content: requestDraft.tests, originalContent: normalizedContent.tests || '', wasRead: true });
+        }
+        if (requestDraft?.preRequestScript) {
+          writes.push({ type: 'pre-request', content: requestDraft.preRequestScript, originalContent: normalizedContent['pre-request'] || '', wasRead: true });
+        }
+        if (requestDraft?.postResponseScript) {
+          writes.push({ type: 'post-response', content: requestDraft.postResponseScript, originalContent: normalizedContent['post-response'] || '', wasRead: true });
+        }
+        if (requestDraft?.docs) {
+          writes.push({ type: 'docs', content: requestDraft.docs, originalContent: normalizedContent.docs || '', wasRead: true });
+        }
+
+        dispatch(finalizeAiStreamingMessage({
+          tabUid,
+          content: text,
+          code: null,
+          originalCode: original,
+          contentType,
+          writes: writes.length > 0 ? writes : null,
+          requestDraft: requestDraft || null
+        }));
+        dispatch(setAiLoading({ tabUid, isLoading: false }));
+        dispatch(setCurrentRequestId({ tabUid, requestId: null }));
+        await dispatch(persistCurrentConversation(tabUid));
+        await dispatch(refreshChatHistory(tabUid));
+      },
+      onCancelled: async ({ text }) => {
+        const original = normalizedContent[contentType] || '';
+        dispatch(finalizeAiStreamingMessage({
+          tabUid,
+          content: text || '',
+          code: null,
+          originalCode: original,
+          contentType,
+          cancelled: true
+        }));
+        dispatch(setAiLoading({ tabUid, isLoading: false }));
+        dispatch(setCurrentRequestId({ tabUid, requestId: null }));
+        await dispatch(persistCurrentConversation(tabUid));
+        await dispatch(refreshChatHistory(tabUid));
+      },
+      onError: (err) => {
+        const original = normalizedContent[contentType] || '';
+        dispatch(finalizeAiStreamingMessage({
+          tabUid,
+          content: '',
+          code: null,
+          originalCode: original,
+          contentType,
+          cancelled: true
+        }));
+        dispatch(setAiError({ tabUid, error: err?.message || 'Failed to get AI response' }));
+        dispatch(setAiLoading({ tabUid, isLoading: false }));
+        dispatch(setCurrentRequestId({ tabUid, requestId: null }));
+      }
+    });
+
+    if (result?.status === 'connection-required') {
+      return { connectionRequired: true };
+    }
+    if (result?.status === 'error') {
+      return { error: result.error };
+    }
+    return { ok: true, result };
+  }
 
   return new Promise((resolve, reject) => {
     const handleChunk = (data) => {
@@ -405,7 +534,8 @@ export const stopAiStream = (tabUid) => (_dispatch, getState) => {
   const { ipcRenderer } = window;
   const requestId = getState().chat.chats[tabUid]?.currentRequestId;
   if (requestId) {
-    ipcRenderer.send('renderer:ai-chat-stop', { requestId });
+    brunoNimiAi.cancelTurn(requestId);
+    ipcRenderer?.send('renderer:ai-chat-stop', { requestId });
   }
 };
 
