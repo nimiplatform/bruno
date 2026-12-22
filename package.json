@@ -38,7 +38,7 @@
     "@lerna-lite/cli": "^4.11.2",
     "@lerna-lite/publish": "^4.11.2",
     "@lerna-lite/version": "^4.11.2",
-    "@nimiplatform/app-tools": "^0.18.0",
+    "@nimiplatform/app-tools": "^0.18.1",
     "@nimiplatform/nimi-coding": "^0.7.1",
     "@playwright/test": "1.63.0",
     "@rollup/plugin-json": "^6.1.0",
@@ -135,9 +135,9 @@
     ]
   },
   "dependencies": {
-    "@nimiplatform/app-shell": "^0.27.0",
+    "@nimiplatform/app-shell": "^0.28.0",
     "@nimiplatform/kit": "^0.27.0",
-    "@nimiplatform/sdk": "^0.27.0",
+    "@nimiplatform/sdk": "^0.27.1",
     "ajv": "^8.18.0",
     "git-url-parse": "^14.1.0"
   }

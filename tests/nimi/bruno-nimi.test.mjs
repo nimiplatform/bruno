@@ -313,13 +313,13 @@ describe('Bruno Nimi AI Architect & Lifecycle Contract', () => {
 });
 
 describe('Bruno Nimi 0.27.0 Desktop Lifecycle & Revocation Latch', () => {
-  it('enforces unified viewKey precedence and keeps Desktop webView === null consistent across same-tick events', () => {
+  it('enforces unified viewKey precedence and keeps Desktop view === null consistent across same-tick events', () => {
     assert.equal(
       resolveNimiViewKey({
         detail: { viewKey: 'web-1-1' },
         snapshot: {
           identity: { status: 'signed-in', viewKey: 'identity-1' },
-          webView: { viewKey: 'web-1-2', scope: null },
+          view: { viewKey: 'web-1-2', scope: null },
           runtime: { status: 'connected', scope: { viewKey: 'connection-9' } }
         }
       }),
@@ -329,18 +329,18 @@ describe('Bruno Nimi 0.27.0 Desktop Lifecycle & Revocation Latch', () => {
       resolveNimiViewKey({
         snapshot: {
           identity: { status: 'signed-in', viewKey: 'identity-1' },
-          webView: { viewKey: 'web-1-2', scope: null },
+          view: { viewKey: 'web-1-2', scope: null },
           runtime: { status: 'connected', scope: { viewKey: 'connection-9' } }
         }
       }),
       'web-1-2'
     );
-    // Desktop: webView === null -> falls through to scope.viewKey, NEVER identity.viewKey
+    // Desktop: view === null -> falls through to scope.viewKey, NEVER identity.viewKey
     assert.equal(
       resolveNimiViewKey({
         snapshot: {
           identity: { status: 'signed-in', viewKey: 'identity-1' },
-          webView: null,
+          view: null,
           runtime: { status: 'connected', scope: { viewKey: 'connection-3' } }
         }
       }),
@@ -350,7 +350,7 @@ describe('Bruno Nimi 0.27.0 Desktop Lifecycle & Revocation Latch', () => {
       resolveNimiViewKey({
         snapshot: {
           identity: { status: 'signed-in', viewKey: 'identity-1' },
-          webView: null,
+          view: null,
           runtime: { status: 'disconnected' }
         }
       }),
@@ -366,12 +366,12 @@ describe('Bruno Nimi 0.27.0 Desktop Lifecycle & Revocation Latch', () => {
     });
 
     const scope = { viewKey: 'connection-1', signal: new AbortController().signal };
-    // Desktop connect: webView === null across nimi:scope-change + same-tick nimi:state-change
+    // Desktop connect: view === null across nimi:scope-change + same-tick nimi:state-change
     currentSnapshot = {
       identity: { status: 'signed-in', viewKey: 'identity-1' },
       runtime: { status: 'connected', scope },
-      webView: null,
-      pendingRevocation: false,
+      view: { viewKey: scope.viewKey, scope },
+      revoked: false,
       issue: null
     };
     target.dispatchEvent(new CustomEvent('nimi:scope-change', {
@@ -389,12 +389,12 @@ describe('Bruno Nimi 0.27.0 Desktop Lifecycle & Revocation Latch', () => {
     assert.equal(afterStateConnect.retained, false);
     assert.equal(afterStateConnect.revocationLatched, false);
 
-    // Desktop disconnect: webView === null -> viewKey null & retained false on BOTH same-tick events
+    // Desktop disconnect: view === null -> viewKey null & retained false on BOTH same-tick events
     currentSnapshot = {
       identity: { status: 'signed-in', viewKey: 'identity-1' },
       runtime: { status: 'unavailable' },
-      webView: null,
-      pendingRevocation: false,
+      view: null,
+      revoked: false,
       issue: null
     };
     target.dispatchEvent(new CustomEvent('nimi:scope-change', {
@@ -415,7 +415,7 @@ describe('Bruno Nimi 0.27.0 Desktop Lifecycle & Revocation Latch', () => {
     controller.detach();
   });
 
-  it('applies revocation-first for pendingRevocation and all 6 canonical app-shell@0.27.0 REVOCATION_REASON_CODES', () => {
+  it('applies Shell revocation with or without a diagnostic code', () => {
     const expectedCodes = [
       'RUNTIME_CLIENT_SOURCE_PAUSED',
       'RUNTIME_CLIENT_NOT_ADMITTED',
@@ -441,8 +441,8 @@ describe('Bruno Nimi 0.27.0 Desktop Lifecycle & Revocation Latch', () => {
           snapshot: {
             identity: { status: 'signed-in', viewKey: 'identity-1' },
             runtime: { status: 'connected', scope: { viewKey: 'connection-1' } },
-            webView: null,
-            pendingRevocation: false,
+            view: null,
+            revoked: true,
             issue: { area: 'runtime', reasonCode, message: 'Revoked' }
           }
         }
@@ -458,7 +458,7 @@ describe('Bruno Nimi 0.27.0 Desktop Lifecycle & Revocation Latch', () => {
       controller.detach();
     }
 
-    // pendingRevocation: true takes precedence even on a connected or signed-out snapshot
+    // revoked: true takes precedence even on a connected or signed-out snapshot
     const target = new EventTarget();
     let aborts = 0;
     const controller = createNimiLifecycleController(target, {
@@ -469,8 +469,8 @@ describe('Bruno Nimi 0.27.0 Desktop Lifecycle & Revocation Latch', () => {
         snapshot: {
           identity: { status: 'signed-out' },
           runtime: { status: 'disconnected', reason: 'signed-out' },
-          webView: null,
-          pendingRevocation: true,
+          view: null,
+          revoked: true,
           issue: null
         }
       }
@@ -496,8 +496,8 @@ describe('Bruno Nimi 0.27.0 Desktop Lifecycle & Revocation Latch', () => {
     currentSnapshot = {
       identity: { status: 'signed-in', viewKey: 'identity-1' },
       runtime: { status: 'connected', scope },
-      webView: null,
-      pendingRevocation: false,
+      view: null,
+      revoked: false,
       issue: null
     };
     target.dispatchEvent(new CustomEvent('nimi:scope-change', {
@@ -513,8 +513,8 @@ describe('Bruno Nimi 0.27.0 Desktop Lifecycle & Revocation Latch', () => {
     currentSnapshot = {
       identity: { status: 'signed-out' },
       runtime: { status: 'disconnected' },
-      webView: null,
-      pendingRevocation: false,
+      view: null,
+      revoked: false,
       issue: null
     };
     target.dispatchEvent(new CustomEvent('nimi:scope-change', {
@@ -535,36 +535,36 @@ describe('Bruno Nimi 0.27.0 Desktop Lifecycle & Revocation Latch', () => {
         snapshot: {
           identity: { status: 'signed-out' },
           runtime: { status: 'unavailable' },
-          webView: null,
-          pendingRevocation: false,
+          view: null,
+          revoked: false,
           issue: null
         }
       }
     }));
     assert.equal(controller.getState().revocationLatched, true);
 
-    // 4. Explicit `signed-out` WITH `pendingRevocation: true` MUST keep revocation latched
+    // 4. Explicit `signed-out` WITH `revoked: true` MUST keep revocation latched
     target.dispatchEvent(new CustomEvent('nimi:state-change', {
       detail: {
         snapshot: {
           identity: { status: 'signed-out' },
           runtime: { status: 'disconnected', reason: 'signed-out' },
-          webView: null,
-          pendingRevocation: true,
+          view: null,
+          revoked: true,
           issue: null
         }
       }
     }));
     assert.equal(controller.getState().revocationLatched, true);
 
-    // 5. Clean explicit `signed-out` (`runtime.reason === 'signed-out'` without pendingRevocation) CLEARS latch
+    // 5. Clean explicit `signed-out` (`runtime.reason === 'signed-out'` without revoked) CLEARS latch
     target.dispatchEvent(new CustomEvent('nimi:state-change', {
       detail: {
         snapshot: {
           identity: { status: 'signed-out' },
           runtime: { status: 'disconnected', reason: 'signed-out' },
-          webView: null,
-          pendingRevocation: false,
+          view: null,
+          revoked: false,
           issue: null
         }
       }
@@ -903,4 +903,12 @@ describe('Bruno Core Collection, Environment & Synthetic Loopback HTTP Workflow 
       rmSync(ymlDir, { recursive: true, force: true });
     }
   });
+});
+
+it('honors the latched Shell decision on first mount without classifying an issue', () => {
+  const state = { identity: { status: 'signed-in' }, view: null, revoked: true, issue: null };
+  const lifecycle = createNimiLifecycleController(new EventTarget(), { getSnapshot: () => state });
+  assert.equal(lifecycle.getState().revocationLatched, true);
+  assert.equal(lifecycle.getState().connected, false);
+  lifecycle.detach();
 });
