@@ -312,8 +312,8 @@ describe('Bruno Nimi AI Architect & Lifecycle Contract', () => {
   });
 });
 
-describe('Bruno Nimi 0.27.0 Desktop Lifecycle & Revocation Latch', () => {
-  it('enforces unified viewKey precedence and keeps Desktop view === null consistent across same-tick events', () => {
+describe('Bruno Nimi 0.28.0 Desktop Lifecycle & Revocation Latch', () => {
+  it('enforces strict App Shell 0.28.0 viewKey precedence (never ephemeral scope.viewKey) and keeps view === null consistent across same-tick events', () => {
     assert.equal(
       resolveNimiViewKey({
         detail: { viewKey: 'web-1-1' },
@@ -335,7 +335,7 @@ describe('Bruno Nimi 0.27.0 Desktop Lifecycle & Revocation Latch', () => {
       }),
       'web-1-2'
     );
-    // Desktop: view === null -> falls through to scope.viewKey, NEVER identity.viewKey
+    // Strict 0.28.0 contract: snapshot.view === null MUST return null — NEVER fall back to ephemeral scope.viewKey or identity.viewKey
     assert.equal(
       resolveNimiViewKey({
         snapshot: {
@@ -344,7 +344,7 @@ describe('Bruno Nimi 0.27.0 Desktop Lifecycle & Revocation Latch', () => {
           runtime: { status: 'connected', scope: { viewKey: 'connection-3' } }
         }
       }),
-      'connection-3'
+      null
     );
     assert.equal(
       resolveNimiViewKey({
@@ -491,17 +491,17 @@ describe('Bruno Nimi 0.27.0 Desktop Lifecycle & Revocation Latch', () => {
       onClearPrivateCache: () => { clears += 1; }
     });
 
-    // 1. Start connected on Desktop
+    // 1. Start connected on Desktop (App Shell 0.28.0 projects snapshot.view for connected sessions)
     const scope = { viewKey: 'connection-1', signal: new AbortController().signal };
     currentSnapshot = {
       identity: { status: 'signed-in', viewKey: 'identity-1' },
       runtime: { status: 'connected', scope },
-      view: null,
+      view: { viewKey: 'view-desktop-1', scope },
       revoked: false,
       issue: null
     };
     target.dispatchEvent(new CustomEvent('nimi:scope-change', {
-      detail: { scope, viewKey: 'connection-1', retained: false, reason: 'connected' }
+      detail: { scope, viewKey: 'view-desktop-1', retained: false, reason: 'connected' }
     }));
     target.dispatchEvent(new CustomEvent('nimi:state-change', {
       detail: { snapshot: currentSnapshot }
@@ -907,8 +907,236 @@ describe('Bruno Core Collection, Environment & Synthetic Loopback HTTP Workflow 
 
 it('honors the latched Shell decision on first mount without classifying an issue', () => {
   const state = { identity: { status: 'signed-in' }, view: null, revoked: true, issue: null };
-  const lifecycle = createNimiLifecycleController(new EventTarget(), { getSnapshot: () => state });
+  let aborts = 0;
+  let clears = 0;
+  const lifecycle = createNimiLifecycleController(new EventTarget(), {
+    getSnapshot: () => state,
+    onAbortActiveAi: () => { aborts += 1; },
+    onClearPrivateCache: () => { clears += 1; }
+  });
   assert.equal(lifecycle.getState().revocationLatched, true);
   assert.equal(lifecycle.getState().connected, false);
+  assert.equal(aborts, 1);
+  assert.equal(clears, 1);
   lifecycle.detach();
+});
+
+it('never treats snapshot.view === null with revoked === false as revocation and preserves local drafts on guest mount', () => {
+  const target = new EventTarget();
+  let aborts = 0;
+  let clears = 0;
+  const guestSnapshot = {
+    identity: { status: 'checking' },
+    runtime: { status: 'disconnected' },
+    view: null,
+    revoked: false,
+    issue: null
+  };
+  const lifecycle = createNimiLifecycleController(target, {
+    getSnapshot: () => guestSnapshot,
+    onAbortActiveAi: () => { aborts += 1; },
+    onClearPrivateCache: () => { clears += 1; }
+  });
+
+  assert.equal(lifecycle.getState().revocationLatched, false);
+  assert.equal(lifecycle.getState().connected, false);
+  assert.equal(lifecycle.getState().viewKey, null);
+  assert.equal(aborts, 0);
+  assert.equal(clears, 0);
+
+  // Follow-up unavailable state with view: null and revoked: false still must NOT revoke or clear
+  target.dispatchEvent(new CustomEvent('nimi:state-change', {
+    detail: {
+      snapshot: {
+        identity: { status: 'unavailable' },
+        runtime: { status: 'unavailable' },
+        view: null,
+        revoked: false,
+        issue: null
+      }
+    }
+  }));
+  assert.equal(lifecycle.getState().revocationLatched, false);
+  assert.equal(aborts, 0);
+  assert.equal(clears, 0);
+  lifecycle.detach();
+});
+
+it('clears AI Architect session once on direct viewKey switch & session-changed while preserving same-view reconnect and local collections', () => {
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'bruno-view-switch-'));
+  const savedRequestPath = path.join(tmpDir, 'draft.bru');
+  const savedDraftContent = 'meta {\n  name: Draft Request\n  type: http\n}\n\nget {\n  url: http://127.0.0.1:4123/draft\n}\n';
+  writeFileSync(savedRequestPath, savedDraftContent, 'utf8');
+
+  try {
+    const target = new EventTarget();
+    let currentSnapshot = null;
+    let aborts = 0;
+    let clears = 0;
+    const lifecycle = createNimiLifecycleController(target, {
+      getSnapshot: () => currentSnapshot,
+      onAbortActiveAi: () => { aborts += 1; },
+      onClearPrivateCache: () => { clears += 1; }
+    });
+
+    // 1. First-time connect (`null` -> `view-A`, retained: false): MUST NOT clear!
+    const scopeA1 = { viewKey: 'connection-1', signal: new AbortController().signal };
+    currentSnapshot = {
+      identity: { status: 'signed-in', viewKey: 'identity-1' },
+      runtime: { status: 'connected', scope: scopeA1 },
+      view: { viewKey: 'view-A', scope: scopeA1 },
+      revoked: false,
+      issue: null
+    };
+    target.dispatchEvent(new CustomEvent('nimi:scope-change', {
+      detail: { scope: scopeA1, viewKey: 'view-A', retained: false, reason: 'connected' }
+    }));
+    target.dispatchEvent(new CustomEvent('nimi:state-change', { detail: { snapshot: currentSnapshot } }));
+    assert.equal(lifecycle.getState().viewKey, 'view-A');
+    assert.equal(aborts, 0);
+    assert.equal(clears, 0);
+
+    // 2. Transient disconnect + reconnect on SAME viewKey (`view-A`) with new ephemeral scope.viewKey (`connection-2`): MUST NOT clear!
+    currentSnapshot = {
+      identity: { status: 'signed-in', viewKey: 'identity-1' },
+      runtime: { status: 'recovering' },
+      view: { viewKey: 'view-A', scope: null },
+      revoked: false,
+      issue: null
+    };
+    target.dispatchEvent(new CustomEvent('nimi:scope-change', {
+      detail: { scope: null, viewKey: 'view-A', retained: true, reason: 'transient-disconnect' }
+    }));
+    target.dispatchEvent(new CustomEvent('nimi:state-change', { detail: { snapshot: currentSnapshot } }));
+    assert.equal(lifecycle.getState().retained, true);
+    assert.equal(lifecycle.getState().viewKey, 'view-A');
+    assert.equal(aborts, 0);
+    assert.equal(clears, 0);
+
+    const scopeA2 = { viewKey: 'connection-2', signal: new AbortController().signal };
+    currentSnapshot = {
+      identity: { status: 'signed-in', viewKey: 'identity-1' },
+      runtime: { status: 'connected', scope: scopeA2 },
+      view: { viewKey: 'view-A', scope: scopeA2 },
+      revoked: false,
+      issue: null
+    };
+    target.dispatchEvent(new CustomEvent('nimi:scope-change', {
+      detail: { scope: scopeA2, viewKey: 'view-A', retained: true, reason: 'connected' }
+    }));
+    target.dispatchEvent(new CustomEvent('nimi:state-change', { detail: { snapshot: currentSnapshot } }));
+    assert.equal(lifecycle.getState().connected, true);
+    assert.equal(lifecycle.getState().viewKey, 'view-A');
+    assert.equal(aborts, 0);
+    assert.equal(clears, 0);
+
+    // 3. Direct viewKey switch (`view-A` -> `view-B`): MUST abort & clear ONCE across same-tick events!
+    const scopeB = { viewKey: 'connection-3', signal: new AbortController().signal };
+    currentSnapshot = {
+      identity: { status: 'signed-in', viewKey: 'identity-2' },
+      runtime: { status: 'connected', scope: scopeB },
+      view: { viewKey: 'view-B', scope: scopeB },
+      revoked: false,
+      issue: null
+    };
+    target.dispatchEvent(new CustomEvent('nimi:scope-change', {
+      detail: { scope: scopeB, viewKey: 'view-B', retained: false, reason: 'connected' }
+    }));
+    target.dispatchEvent(new CustomEvent('nimi:state-change', { detail: { snapshot: currentSnapshot } }));
+    assert.equal(lifecycle.getState().connected, true);
+    assert.equal(lifecycle.getState().viewKey, 'view-B');
+    assert.equal(aborts, 1);
+    assert.equal(clears, 1);
+
+    // 4. `session-changed` (`view: null`, `revoked: false`): clears AI session WITHOUT latching revocation!
+    currentSnapshot = {
+      identity: { status: 'signed-in', viewKey: 'identity-2' },
+      runtime: { status: 'disconnected' },
+      view: null,
+      revoked: false,
+      issue: null
+    };
+    target.dispatchEvent(new CustomEvent('nimi:scope-change', {
+      detail: { scope: null, viewKey: null, retained: false, reason: 'session-changed' }
+    }));
+    target.dispatchEvent(new CustomEvent('nimi:state-change', { detail: { snapshot: currentSnapshot } }));
+    assert.equal(lifecycle.getState().connected, false);
+    assert.equal(lifecycle.getState().viewKey, null);
+    assert.equal(lifecycle.getState().revocationLatched, false);
+    assert.equal(aborts, 2);
+    assert.equal(clears, 2);
+
+    // Local Bruno request draft file remains completely intact
+    assert.equal(readFileSync(savedRequestPath, 'utf8'), savedDraftContent);
+    lifecycle.detach();
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+it('suppresses stale async AI responses when abortAllTurns runs during pending requireRuntime or anonymous turns', async () => {
+  let resolveRequireRuntime;
+  let streamStarted = 0;
+  let deltaCount = 0;
+  let completeCount = 0;
+  let errorCount = 0;
+  let connectionRequiredCount = 0;
+  const cancelledPayloads = [];
+
+  const architect = createNimiAiArchitect({
+    requireRuntime: () => new Promise((resolve) => {
+      resolveRequireRuntime = resolve;
+    })
+  });
+
+  // Start an anonymous turn (no requestId, like aiGenerateText) while requireRuntime is still pending
+  const turnPromise = architect.streamTurn({
+    messages: [{ role: 'user', text: 'Summarize response' }],
+    onDelta: () => { deltaCount += 1; },
+    onComplete: () => { completeCount += 1; },
+    onError: () => { errorCount += 1; },
+    onConnectionRequired: () => { connectionRequiredCount += 1; },
+    onCancelled: (payload) => { cancelledPayloads.push(payload); }
+  });
+
+  assert.equal(architect.getActiveTurnCount(), 1);
+  // Revocation/account switch aborts all active turns BEFORE requireRuntime resolves
+  const abortedCount = architect.abortAllTurns();
+  assert.equal(abortedCount, 1);
+  assert.equal(architect.getActiveTurnCount(), 0);
+
+  // Now the stale requireRuntime resolves with an old scope
+  resolveRequireRuntime({
+    ok: true,
+    scope: {
+      signal: new AbortController().signal,
+      client: {
+        ai: {
+          text: {
+            streamTurn: async () => {
+              streamStarted += 1;
+              return {
+                cancel: async () => {},
+                async *[Symbol.asyncIterator]() {
+                  yield { type: 'delta', text: 'STALE LEAK' };
+                  yield { type: 'completed' };
+                }
+              };
+            }
+          }
+        }
+      }
+    }
+  });
+
+  const result = await turnPromise;
+  assert.equal(result.status, 'cancelled');
+  assert.equal(result.sessionReset, true);
+  assert.equal(streamStarted, 0);
+  assert.equal(deltaCount, 0);
+  assert.equal(completeCount, 0);
+  assert.equal(errorCount, 0);
+  assert.equal(connectionRequiredCount, 0);
+  assert.equal(cancelledPayloads.length, 1);
+  assert.equal(cancelledPayloads[0].sessionReset, true);
 });

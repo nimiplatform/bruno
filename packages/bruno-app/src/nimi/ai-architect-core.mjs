@@ -350,21 +350,24 @@ export function createNimiAiArchitect({
   }
 
   const activeTurns = new Map();
+  let sessionEpoch = 0;
+  let anonymousTurnCounter = 0;
 
   function cancelTurn(requestId) {
     const active = activeTurns.get(requestId);
     if (!active) return false;
     activeTurns.delete(requestId);
-    active.cancel();
+    active.cancel(false);
     return true;
   }
 
   function abortAllTurns() {
+    sessionEpoch += 1;
     const entries = [...activeTurns.entries()];
     activeTurns.clear();
     for (const [, active] of entries) {
       try {
-        active.cancel();
+        active.cancel(true);
       } catch {
         // Best-effort cancellation on teardown/revocation.
       }
@@ -387,59 +390,84 @@ export function createNimiAiArchitect({
     onError,
     onConnectionRequired
   }) {
-    const guard = await requireRuntime({
-      feature,
-      action: 'ai',
-      slotId,
-      ...(silent ? { silent: true } : {})
-    });
-
-    if (!guard || guard.ok !== true) {
-      if (isConnectionRequired(guard) || guard?.prompted || silent) {
-        onConnectionRequired?.(guard);
-        return {
-          status: 'connection-required',
-          reason: guard?.reason || 'disconnected'
-        };
-      }
-      const message = guard?.reason || 'Nimi AI runtime is unavailable.';
-      onError?.(new Error(message));
-      return { status: 'error', error: message };
-    }
-
-    const scope = guard.scope;
-    if (!scope?.client?.ai?.text?.streamTurn) {
-      const err = new Error('Nimi Runtime text generation client is unavailable.');
-      onError?.(err);
-      return { status: 'error', error: err.message };
-    }
-
-    if (scope.signal?.aborted || signal?.aborted) {
-      onCancelled?.({ text: '' });
-      return { status: 'cancelled', text: '' };
-    }
+    const turnEpoch = sessionEpoch;
+    const turnKey = requestId || `__anon_turn_${++anonymousTurnCounter}`;
 
     let cancelled = false;
+    let sessionReset = false;
     let streamCancel = null;
-    const cancel = () => {
+    const cancel = (isSessionReset = false) => {
+      if (isSessionReset) sessionReset = true;
       if (cancelled) return;
       cancelled = true;
       void streamCancel?.().catch(() => undefined);
     };
 
+    const isStale = () => cancelled || turnEpoch !== sessionEpoch || Boolean(signal?.aborted);
+    const makeCancelledResult = (text) => {
+      const wasReset = sessionReset || turnEpoch !== sessionEpoch;
+      onCancelled?.({ text, sessionReset: wasReset });
+      return wasReset
+        ? { status: 'cancelled', text, sessionReset: true }
+        : { status: 'cancelled', text };
+    };
+
     if (requestId) {
       cancelTurn(requestId);
-      activeTurns.set(requestId, { cancel });
     }
+    const entry = { cancel };
+    activeTurns.set(turnKey, entry);
 
-    const onExternalAbort = () => cancel();
-    scope.signal?.addEventListener?.('abort', onExternalAbort, { once: true });
+    const onExternalAbort = () => cancel(false);
     signal?.addEventListener?.('abort', onExternalAbort, { once: true });
 
+    let scope = null;
     let fullText = '';
     let sawTerminal = false;
 
     try {
+      if (isStale()) {
+        return makeCancelledResult('');
+      }
+
+      const guard = await requireRuntime({
+        feature,
+        action: 'ai',
+        slotId,
+        ...(silent ? { silent: true } : {}),
+        ...(signal ? { signal } : {})
+      });
+
+      if (isStale()) {
+        return makeCancelledResult('');
+      }
+
+      if (!guard || guard.ok !== true) {
+        if (isConnectionRequired(guard) || guard?.prompted || silent) {
+          onConnectionRequired?.(guard);
+          return {
+            status: 'connection-required',
+            reason: guard?.reason || 'disconnected'
+          };
+        }
+        const message = guard?.reason || 'Nimi AI runtime is unavailable.';
+        onError?.(new Error(message));
+        return { status: 'error', error: message };
+      }
+
+      scope = guard.scope;
+      if (!scope?.client?.ai?.text?.streamTurn) {
+        const err = new Error('Nimi Runtime text generation client is unavailable.');
+        onError?.(err);
+        return { status: 'error', error: err.message };
+      }
+
+      if (isStale() || scope.signal?.aborted) {
+        return makeCancelledResult('');
+      }
+
+      scope.signal?.addEventListener?.('abort', onExternalAbort, { once: true });
+
       const stream = await scope.client.ai.text.streamTurn({
         selection: { slotId },
         messages,
@@ -448,28 +476,29 @@ export function createNimiAiArchitect({
       });
       streamCancel = typeof stream?.cancel === 'function' ? () => stream.cancel() : null;
 
-      if (cancelled || scope.signal?.aborted || signal?.aborted) {
+      if (isStale() || scope.signal?.aborted) {
         await streamCancel?.().catch(() => undefined);
-        onCancelled?.({ text: fullText });
-        return { status: 'cancelled', text: fullText };
+        return makeCancelledResult(fullText);
       }
 
       for await (const event of stream) {
-        if (cancelled || scope.signal?.aborted || signal?.aborted) {
+        if (isStale() || scope.signal?.aborted) {
           await streamCancel?.().catch(() => undefined);
-          onCancelled?.({ text: fullText });
-          return { status: 'cancelled', text: fullText };
+          return makeCancelledResult(fullText);
         }
 
         if (event?.type === 'delta' && typeof event.text === 'string') {
           fullText += event.text;
           onDelta?.(event.text, fullText);
-          if (cancelled || scope.signal?.aborted || signal?.aborted) {
+          if (isStale() || scope.signal?.aborted) {
             await streamCancel?.().catch(() => undefined);
-            onCancelled?.({ text: fullText });
-            return { status: 'cancelled', text: fullText };
+            return makeCancelledResult(fullText);
           }
         } else if (event?.type === 'completed') {
+          if (isStale() || scope.signal?.aborted) {
+            await streamCancel?.().catch(() => undefined);
+            return makeCancelledResult(fullText);
+          }
           sawTerminal = true;
           const requestDraft = extractRequestDraftFromResponse(fullText);
           const result = {
@@ -482,6 +511,10 @@ export function createNimiAiArchitect({
           onComplete?.(result);
           return result;
         } else if (event?.type === 'failed') {
+          if (isStale() || scope.signal?.aborted) {
+            await streamCancel?.().catch(() => undefined);
+            return makeCancelledResult(fullText);
+          }
           sawTerminal = true;
           const message = event.actionHint
             ? `${event.reasonCode}: ${event.actionHint}`
@@ -492,9 +525,8 @@ export function createNimiAiArchitect({
         }
       }
 
-      if (cancelled || scope.signal?.aborted || signal?.aborted) {
-        onCancelled?.({ text: fullText });
-        return { status: 'cancelled', text: fullText };
+      if (isStale() || scope.signal?.aborted) {
+        return makeCancelledResult(fullText);
       }
 
       if (!sawTerminal && fullText.trim()) {
@@ -508,17 +540,18 @@ export function createNimiAiArchitect({
       onError?.(err);
       return { status: 'error', error: err.message, text: fullText };
     } catch (error) {
-      if (cancelled || scope.signal?.aborted || signal?.aborted || error?.name === 'AbortError') {
-        onCancelled?.({ text: fullText });
-        return { status: 'cancelled', text: fullText };
+      if (isStale() || scope?.signal?.aborted || error?.name === 'AbortError') {
+        return makeCancelledResult(fullText);
       }
       const err = error instanceof Error ? error : new Error(String(error));
       onError?.(err);
       return { status: 'error', error: err.message, text: fullText };
     } finally {
-      scope.signal?.removeEventListener?.('abort', onExternalAbort);
+      scope?.signal?.removeEventListener?.('abort', onExternalAbort);
       signal?.removeEventListener?.('abort', onExternalAbort);
-      if (requestId) activeTurns.delete(requestId);
+      if (activeTurns.get(turnKey) === entry) {
+        activeTurns.delete(turnKey);
+      }
     }
   }
 
@@ -547,14 +580,16 @@ export function isNimiRevocationReasonCode(reasonCode) {
 }
 
 /**
- * Unified `viewKey` precedence matching `@nimiplatform/app-shell@0.28.0`.
- * Never compares `scope.viewKey` (`connection-*`) against `webView.viewKey` or `identity.viewKey`.
+ * Stable `viewKey` resolution matching `@nimiplatform/app-shell@0.28.0`.
+ * Reads `detail.viewKey` or `snapshot.view.viewKey` ONLY — never falls back
+ * to ephemeral `scope.viewKey` (`connection-*`) or `identity.viewKey`.
  */
-export function resolveNimiViewKey({ detail = null, snapshot = null, scope = null } = {}) {
-  const activeScope = scope
-    ?? detail?.scope
-    ?? (snapshot?.runtime?.status === 'connected' ? snapshot.runtime.scope : snapshot?.view?.scope ?? null);
-  return detail?.viewKey ?? snapshot?.view?.viewKey ?? activeScope?.viewKey ?? null;
+export function resolveNimiViewKey({ detail = null, snapshot = null } = {}) {
+  if (detail && Object.prototype.hasOwnProperty.call(detail, 'viewKey')) {
+    return typeof detail.viewKey === 'string' && detail.viewKey.length > 0 ? detail.viewKey : null;
+  }
+  const viewKey = snapshot?.view?.viewKey;
+  return typeof viewKey === 'string' && viewKey.length > 0 ? viewKey : null;
 }
 
 export function isNimiSnapshotRevoked(snapshot) {
@@ -571,11 +606,13 @@ export function isCleanExplicitSignedOut(snapshot) {
 
 /**
  * Wires non-intrusive Nimi `@nimiplatform/app-shell@0.28.0` session lifecycle listeners.
- * - Uses unified `viewKey` precedence (`ev.detail.viewKey ?? snapshot?.view?.viewKey ?? scope?.viewKey ?? null`).
+ * - Uses strict App Shell 0.28.0 `snapshot.revoked` and `snapshot.view?.viewKey ?? null`
+ *   (never ephemeral `scope.viewKey`, never treats `snapshot.view === null` as revocation).
+ * - Handles late-mount `snapshot.revoked === true` immediately, aborts & clears private AI
+ *   sessions on direct `viewKey` switch, `session-changed`, sign-out, or revocation.
  * - Latches revocation across non-explicit `identity: signed-out` (including same-tick unexpected sign-out)
  *   and only clears the revocation latch on clean explicit `signed-out` (`runtime.reason === 'signed-out'`
- *   without pending revocation) or a clean re-admitted `connected` session.
- * - Keeps Desktop `webView === null` consistent across `nimi:scope-change` and same-tick `nimi:state-change`.
+ *   without `revoked`) or a clean re-admitted `connected` session.
  * - Preserves Bruno's local collections, environments, and unsaved request drafts across all session events.
  */
 export function createNimiLifecycleController(
@@ -647,7 +684,7 @@ export function createNimiLifecycleController(
     const snapshot = readTargetSnapshot();
     const scope = detail.scope ?? null;
     const reason = detail.reason ?? null;
-    const nextViewKey = resolveNimiViewKey({ detail, snapshot, scope });
+    const nextViewKey = resolveNimiViewKey({ detail, snapshot });
 
     if (reason === 'revoked' || isNimiSnapshotRevoked(snapshot)) {
       latchRevocation(snapshot?.issue?.reasonCode ?? 'PENDING_REVOCATION');
@@ -655,6 +692,10 @@ export function createNimiLifecycleController(
     }
 
     if (scope !== null) {
+      const switchedView = state.viewKey !== null && nextViewKey !== null && state.viewKey !== nextViewKey;
+      if (switchedView) {
+        abortAndClear({ force: true });
+      }
       state.connected = true;
       state.viewKey = nextViewKey;
       state.retained = false;
@@ -667,11 +708,11 @@ export function createNimiLifecycleController(
     }
 
     state.connected = false;
-    const hasRetainedWebView = snapshot
+    const hasRetainedView = snapshot
       ? snapshot.view !== null && nextViewKey !== null
       : (detail.retained === true && nextViewKey !== null);
-    state.viewKey = hasRetainedWebView ? nextViewKey : null;
-    state.retained = hasRetainedWebView;
+    state.viewKey = hasRetainedView ? nextViewKey : null;
+    state.retained = hasRetainedView;
 
     if (reason === 'signed-out') {
       if (isCleanExplicitSignedOut(snapshot)) {
@@ -702,17 +743,15 @@ export function createNimiLifecycleController(
   const applySnapshot = (snapshot) => {
     if (!snapshot || typeof snapshot !== 'object') return;
 
-    const scope = snapshot.runtime?.status === 'connected'
-      ? (snapshot.runtime.scope ?? null)
-      : (snapshot.view?.scope ?? null);
-    const nextViewKey = resolveNimiViewKey({ snapshot, scope });
+    const scope = snapshot.view?.scope ?? null;
+    const nextViewKey = resolveNimiViewKey({ snapshot });
 
     if (isNimiSnapshotRevoked(snapshot)) {
       latchRevocation(snapshot?.issue?.reasonCode ?? 'PENDING_REVOCATION');
       return;
     }
 
-    // 2. Clean explicit `signed-out` (`runtime.reason === 'signed-out'` without pending revocation).
+    // 2. Clean explicit `signed-out` (`runtime.reason === 'signed-out'` without `revoked`).
     if (isCleanExplicitSignedOut(snapshot)) {
       const hadActive = hadPrivateSession || state.connected || state.viewKey !== null;
       state.revocationLatched = false;
@@ -744,7 +783,11 @@ export function createNimiLifecycleController(
     }
 
     // 4. Clean re-admitted / connected session (passed revocation-first check above).
-    if (snapshot.identity?.status === 'signed-in' && snapshot.runtime?.status === 'connected' && scope !== null) {
+    if (snapshot.identity?.status === 'signed-in' && snapshot.runtime?.status === 'connected' && scope !== null && nextViewKey !== null) {
+      const switchedView = state.viewKey !== null && state.viewKey !== nextViewKey;
+      if (switchedView) {
+        abortAndClear({ force: true });
+      }
       state.connected = true;
       state.viewKey = nextViewKey;
       state.retained = false;
@@ -756,14 +799,19 @@ export function createNimiLifecycleController(
       return;
     }
 
-    // 5. Other non-connected states; on Desktop `webView === null`, keeping `viewKey: null`
-    // and `retained: false` consistent with same-tick `nimi:scope-change`.
+    // 5. Other non-connected states. NEVER treat `snapshot.view === null` as revocation;
+    // only clear active private session if we previously held one without view retention.
+    const hadActive = hadPrivateSession || state.connected || state.viewKey !== null;
     state.connected = false;
-    const hasRetainedWebView = snapshot.view !== null && nextViewKey !== null;
-    state.viewKey = hasRetainedWebView ? nextViewKey : null;
-    state.retained = hasRetainedWebView;
+    const hasRetainedView = snapshot.view !== null && nextViewKey !== null;
+    const switchedRetainedView = hasRetainedView && state.viewKey !== null && state.viewKey !== nextViewKey;
+    state.viewKey = hasRetainedView ? nextViewKey : null;
+    state.retained = hasRetainedView;
 
-    if (snapshot.runtime?.reason === 'manual-disconnect') {
+    if (switchedRetainedView) {
+      abortAndClear({ force: true });
+      clearedForCurrentLoss = false;
+    } else if (snapshot.runtime?.reason === 'manual-disconnect' || (!hasRetainedView && hadActive)) {
       hadPrivateSession = false;
       abortAndClear();
     }

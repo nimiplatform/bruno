@@ -13,7 +13,8 @@ import apiSpecReducer from './slices/apiSpec';
 import openapiSyncReducer from './slices/openapi-sync';
 import mockServerReducer from './slices/mock-server/index';
 import openCollectionModalReducer from './slices/open-collection-modal';
-import chatReducer from './slices/chat';
+import chatReducer, { resetNimiAiSession } from './slices/chat';
+import { subscribeBrunoNimiPrivateSessionReset } from 'nimi/runtime';
 import collectionMigrationReducer from './slices/collection-migration';
 import { draftDetectMiddleware } from './middlewares/draft/middleware';
 import { autosaveMiddleware } from './middlewares/autosave/middleware';
@@ -50,6 +51,10 @@ export const store = configureStore({
     getDefaultMiddleware()
       .prepend(...(__BRUNO_BENCHMARK__ ? [benchmarkMiddleware] : []))
       .concat(middleware)
+});
+
+subscribeBrunoNimiPrivateSessionReset(() => {
+  store.dispatch(resetNimiAiSession());
 });
 
 export default store;

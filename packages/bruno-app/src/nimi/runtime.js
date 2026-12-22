@@ -30,9 +30,28 @@ export const brunoNimiAi = createNimiAiArchitect({
 
 let shellInitialized = false;
 let lifecycleController = null;
+const privateSessionResetListeners = new Set();
 
 export function getBrunoNimiLifecycleState() {
   return lifecycleController?.getState() ?? null;
+}
+
+export function subscribeBrunoNimiPrivateSessionReset(listener) {
+  if (typeof listener !== 'function') return () => {};
+  privateSessionResetListeners.add(listener);
+  return () => {
+    privateSessionResetListeners.delete(listener);
+  };
+}
+
+function notifyPrivateSessionReset() {
+  for (const listener of [...privateSessionResetListeners]) {
+    try {
+      listener();
+    } catch {
+      // Best-effort UI isolation reset on sign-out/revocation/view switch.
+    }
+  }
 }
 
 /**
@@ -65,7 +84,8 @@ export function initBrunoNimiShell() {
 
   lifecycleController = createNimiLifecycleController(shell ?? document, {
     getSnapshot: () => getNimiShell(document)?.snapshot ?? null,
-    onAbortActiveAi: () => brunoNimiAi.abortAllTurns()
+    onAbortActiveAi: () => brunoNimiAi.abortAllTurns(),
+    onClearPrivateCache: notifyPrivateSessionReset
   });
 
   let unsubSessionInvalidated = null;

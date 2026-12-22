@@ -190,6 +190,11 @@ export const chatSlice = createSlice({
       chat.error = null;
       chat.createdAt = typeof createdAt === 'number' ? createdAt : null;
       if (contentType) chat.contentType = contentType;
+    },
+    resetNimiAiSession: (state) => {
+      // Clears in-memory AI Architect session state on Nimi revocation/sign-out/account switch.
+      // Preserves Bruno's collections, environments, tabs, and saved request drafts untouched.
+      state.chats = {};
     }
   },
   extraReducers: (builder) => {
@@ -220,7 +225,8 @@ export const {
   markAiMessageDraftStatus,
   markAiMessageCodeStatus,
   setChatHistoryList,
-  replaceChatMessages
+  replaceChatMessages,
+  resetNimiAiSession
 } = chatSlice.actions;
 
 const persistChat = async (chat) => {
@@ -330,18 +336,23 @@ export const sendAiMessage = (
       activeContentType: contentType
     });
 
+    const isCurrentTurn = () => getState().chat.chats[tabUid]?.currentRequestId === requestId;
+
     const result = await brunoNimiAi.streamTurn({
       requestId,
       messages: nimiMessages,
       feature: 'AI Assistant',
       slotId: ASSISTANT_SLOT_ID,
       onDelta: (_delta, fullText) => {
+        if (!isCurrentTurn()) return;
         dispatch(updateAiStreamingMessage({ tabUid, content: fullText }));
       },
       onConnectionRequired: () => {
+        if (!isCurrentTurn()) return;
         dispatch(rollbackPendingAiTurn({ tabUid }));
       },
       onComplete: async ({ text, requestDraft }) => {
+        if (!isCurrentTurn()) return;
         const original = normalizedContent[contentType] || '';
         const writes = [];
         if (requestDraft?.tests) {
@@ -371,7 +382,8 @@ export const sendAiMessage = (
         await dispatch(persistCurrentConversation(tabUid));
         await dispatch(refreshChatHistory(tabUid));
       },
-      onCancelled: async ({ text }) => {
+      onCancelled: async ({ text, sessionReset } = {}) => {
+        if (sessionReset || !isCurrentTurn()) return;
         const original = normalizedContent[contentType] || '';
         dispatch(finalizeAiStreamingMessage({
           tabUid,
@@ -387,6 +399,7 @@ export const sendAiMessage = (
         await dispatch(refreshChatHistory(tabUid));
       },
       onError: (err) => {
+        if (!isCurrentTurn()) return;
         const original = normalizedContent[contentType] || '';
         dispatch(finalizeAiStreamingMessage({
           tabUid,

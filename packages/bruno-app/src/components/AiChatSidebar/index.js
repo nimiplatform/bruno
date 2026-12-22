@@ -55,7 +55,7 @@ import {
 } from 'providers/ReduxStore/slices/collections';
 import { newHttpRequest, saveRequest } from 'providers/ReduxStore/slices/collections/actions';
 import toast from 'react-hot-toast';
-import { ASSISTANT_SLOT_ID } from 'nimi/runtime';
+import { ASSISTANT_SLOT_ID, subscribeBrunoNimiPrivateSessionReset } from 'nimi/runtime';
 import { showAiSidebar, updateIsDragging } from 'providers/ReduxStore/slices/app';
 import { findItemInCollection, findItemInCollectionByPathname, isItemAFolder, isItemARequest } from 'utils/collections';
 import { buildAiVariablesPayload, buildAiRequestsPayload, formatCopilotMultiplier, getAiStatus } from 'utils/ai';
@@ -286,6 +286,15 @@ const AiChatSidebar = ({ collection, variant = 'sidebar' }) => {
       setProvidersMap(status?.providers || {});
     });
     return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    return subscribeBrunoNimiPrivateSessionReset(() => {
+      draftInputCache = '';
+      _setInput('');
+      setProcessingStage(null);
+      setHistoryOpen(false);
+    });
   }, []);
 
   // Auto = empty string. We don't auto-correct to the first model — let the
