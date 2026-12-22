@@ -6,19 +6,19 @@ import {
   listenShell,
   requireNimiRuntime
 } from '@nimiplatform/app-shell/runtime';
-/* global __NIMI_APP_SHELL_BOOTSTRAP__ */
 import { installNimiShellRuntimeBridge } from '@nimiplatform/kit/shell/renderer/bridge';
-/* global __NIMI_APP_SHELL_BOOTSTRAP__ */
 import {
   ASSISTANT_SLOT_ID,
-  attachNimiLifecyclePolicy,
+  NIMI_REVOCATION_REASON_CODES,
   buildApiArchitectMessages,
   createNimiAiArchitect,
+  createNimiLifecycleController,
   extractRequestDraftFromResponse
 } from './ai-architect-core.mjs';
 
 export {
   ASSISTANT_SLOT_ID,
+  NIMI_REVOCATION_REASON_CODES,
   buildApiArchitectMessages,
   extractRequestDraftFromResponse
 };
@@ -29,12 +29,17 @@ export const brunoNimiAi = createNimiAiArchitect({
 });
 
 let shellInitialized = false;
+let lifecycleController = null;
+
+export function getBrunoNimiLifecycleState() {
+  return lifecycleController?.getState() ?? null;
+}
 
 /**
  * Passive, single-mount bootstrap for the Nimi native desktop shell.
  * - Mounts `<nimi-shell>` once as an empty sibling directly in `document.body`.
  * - Never calls `requireNimiRuntime({ silent: false })` or opens Nimi Center on load.
- * - Preserves Bruno's workspace/collections/drafts across transient disconnects.
+ * - Preserves Bruno's workspace/collections/drafts across all Nimi lifecycle transitions.
  */
 export function initBrunoNimiShell() {
   if (typeof document === 'undefined') return null;
@@ -58,25 +63,32 @@ export function initBrunoNimiShell() {
 
   const shell = ensureNimiShellMounted(document);
 
-  attachNimiLifecyclePolicy(document, {
+  lifecycleController = createNimiLifecycleController(shell ?? document, {
+    getSnapshot: () => getNimiShell(document)?.snapshot ?? null,
     onAbortActiveAi: () => brunoNimiAi.abortAllTurns()
   });
 
+  let unsubSessionInvalidated = null;
+  let unlistenChromeCommand = null;
+
   if (typeof window !== 'undefined') {
+    if (window.ipcRenderer?.on) {
+      unsubSessionInvalidated = window.ipcRenderer.on('main:nimi-session-invalidated', (cause) => {
+        lifecycleController?.handleHostSessionInvalidated(cause);
+      });
+    }
+
     window.addEventListener(
       'pagehide',
       () => {
+        unsubSessionInvalidated?.();
+        unlistenChromeCommand?.();
+        lifecycleController?.detach();
         brunoNimiAi.abortAllTurns();
         getNimiShell(document)?.session?.dispose?.();
       },
       { once: true }
     );
-
-    if (window.ipcRenderer?.on) {
-      window.ipcRenderer.on('main:nimi-session-invalidated', () => {
-        brunoNimiAi.abortAllTurns();
-      });
-    }
   }
 
   void listenShell('nimi.chrome.command', (event) => {
@@ -84,7 +96,11 @@ export function initBrunoNimiShell() {
     if (commandId === 'app.nimi-account') {
       getNimiShell(document)?.openCenter({ section: 'account' });
     }
-  }).catch(() => undefined);
+  })
+    .then((unlisten) => {
+      unlistenChromeCommand = typeof unlisten === 'function' ? unlisten : null;
+    })
+    .catch(() => undefined);
 
   return shell;
 }

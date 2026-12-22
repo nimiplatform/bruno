@@ -67,11 +67,23 @@ const requireFromKit = createRequire(path.join(kitRoot, 'package.json'));
 const nativeEntry = requireFromKit.resolve(NATIVE_BINDING_PACKAGE);
 const nativePackageRoot = await findPackageRoot(nativeEntry, NATIVE_BINDING_PACKAGE);
 
-// Ensure renderer output exists (build packages + web if missing).
-const rendererDistDir = path.join(appRoot, 'packages', 'bruno-app', 'dist');
-if (!existsSync(path.join(rendererDistDir, 'index.html'))) {
-  const pnpmCmd = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
+// Ensure workspace packages are built and build a fresh renderer output
+// so production packages never ship a stale renderer bundle.
+const pnpmCmd = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
+const requiredPackageArtifacts = [
+  path.join(appRoot, 'packages', 'bruno-filestore', 'dist', 'cjs', 'index.js'),
+  path.join(appRoot, 'packages', 'bruno-requests', 'dist', 'cjs', 'index.js'),
+  path.join(appRoot, 'packages', 'bruno-js', 'src', 'sandbox', 'bundle-browser-rollup.js'),
+  path.join(appRoot, 'packages', 'bruno-app', 'src', 'utils', 'codemirror', 'generated', 'script-api-manifest.json')
+];
+if (requiredPackageArtifacts.some((artifactPath) => !existsSync(artifactPath))) {
   await runCommand(pnpmCmd, ['run', 'build:packages'], appRoot);
+}
+
+const rendererDistDir = path.join(appRoot, 'packages', 'bruno-app', 'dist');
+const reuseWeb = process.argv.includes('--reuse-web') && existsSync(path.join(rendererDistDir, 'index.html'));
+if (!reuseWeb) {
+  await rm(rendererDistDir, { recursive: true, force: true });
   await runCommand(pnpmCmd, ['run', 'build:web'], appRoot);
 }
 

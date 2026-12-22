@@ -18,6 +18,7 @@ if (isDev) {
 const { BrowserWindow, app, session, Menu, globalShortcut, ipcMain, nativeTheme, shell } = require('electron');
 const { setContentSecurityPolicy } = require('electron-util');
 const { setAppUrl, getAppUrl, isAppUrl, restrictIpcToAppFrames } = require('./utils/trusted-url');
+const { createNimiSessionInvalidationBridge } = require('./utils/nimi-session');
 
 // Command line switches
 if (os.platform() === 'linux') {
@@ -132,6 +133,10 @@ function startBrunoHost(nimiOptions = null) {
 
   let mainWindow;
   let appProtocolUrl;
+  let nimiBridge = null;
+  const nimiSessionInvalidation = createNimiSessionInvalidationBridge({
+    getMainWindow: () => mainWindow
+  });
 
   // Helper function to save zoom percentage to preferences and notify renderer
   const saveZoomPreferences = async (percentage) => {
@@ -229,12 +234,8 @@ function startBrunoHost(nimiOptions = null) {
     startBenchmark();
 
     if (isNimiSupervised && typeof nimiOptions?.registerNimiBridge === 'function') {
-      nimiOptions.registerNimiBridge({
-        onSessionInvalidated: () => {
-          if (mainWindow?.webContents && !mainWindow.webContents.isDestroyed()) {
-            mainWindow.webContents.send('main:nimi-session-invalidated');
-          }
-        }
+      nimiBridge = nimiOptions.registerNimiBridge({
+        onSessionInvalidated: nimiSessionInvalidation.onSessionInvalidated
       });
     }
 
@@ -557,9 +558,15 @@ function startBrunoHost(nimiOptions = null) {
       });
     });
 
+    mainWindow.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+      if (!isInPlace && isMainFrame) {
+        nimiSessionInvalidation.markRendererReloading();
+      }
+    });
+
     mainWindow.webContents.on('did-finish-load', async () => {
       try {
-        let ogSend = mainWindow.webContents.send;
+        const ogSend = mainWindow.webContents.send;
         mainWindow.webContents.send = function (channel, ...args) {
           return ogSend.apply(this, [channel, ...args.map((_) => {
           // todo: replace this with @msgpack/msgpack encode/decode
@@ -569,6 +576,8 @@ function startBrunoHost(nimiOptions = null) {
       } catch (err) {
         console.error('Error wrapping webContents.send:', err);
       }
+
+      nimiSessionInvalidation.markRendererReady();
 
       // Send cookies list after renderer is ready
       try {
@@ -680,6 +689,10 @@ function startBrunoHost(nimiOptions = null) {
       } catch (err) {
         console.error('Failed to kill all terminals on quit', err);
       }
+
+      try {
+        nimiBridge?.unregister?.();
+      } catch {}
 
       app.exit(0);
     })();

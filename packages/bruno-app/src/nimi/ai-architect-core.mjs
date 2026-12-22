@@ -530,35 +530,302 @@ export function createNimiAiArchitect({
   };
 }
 
-/**
- * Wires non-intrusive Nimi session lifecycle listeners.
- * - Transient `nimi:scope-change({ scope: null })` NEVER clears user collections or drafts.
- * - Only genuine revocation (`nimi:revoked`), manual sign-out (`nimi:disconnected` with `retained === false`),
- *   or host session invalidation aborts in-flight AI turns and clears private AI caches.
- */
-export function attachNimiLifecyclePolicy(target, { onAbortActiveAi, onClearPrivateCache } = {}) {
-  if (!target || typeof target.addEventListener !== 'function') {
-    return () => {};
-  }
+export const NIMI_REVOCATION_REASON_CODES = Object.freeze([
+  'RUNTIME_CLIENT_SOURCE_PAUSED',
+  'RUNTIME_CLIENT_NOT_ADMITTED',
+  'SOURCE_NOT_ALLOWED',
+  'RUNTIME_CLIENT_CONTEXT_INVALID',
+  'PRIMARY_RUNTIME_BINDING_CHANGED',
+  'RUNTIME_CLIENT_SOURCE_CHANGED'
+]);
 
-  const handleRevoked = () => {
+const REVOCATION_REASON_CODE_SET = new Set(NIMI_REVOCATION_REASON_CODES);
+
+export function isNimiRevocationReasonCode(reasonCode) {
+  return typeof reasonCode === 'string' && REVOCATION_REASON_CODE_SET.has(reasonCode);
+}
+
+/**
+ * Unified `viewKey` precedence matching `@nimiplatform/app-shell@0.27.0`.
+ * Never compares `scope.viewKey` (`connection-*`) against `webView.viewKey` or `identity.viewKey`.
+ */
+export function resolveNimiViewKey({ detail = null, snapshot = null, scope = null } = {}) {
+  const activeScope = scope
+    ?? detail?.scope
+    ?? (snapshot?.runtime?.status === 'connected' ? snapshot.runtime.scope : snapshot?.webView?.scope ?? null);
+  return detail?.viewKey ?? snapshot?.webView?.viewKey ?? activeScope?.viewKey ?? null;
+}
+
+export function isNimiSnapshotRevoked(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return false;
+  if (snapshot.pendingRevocation === true) return true;
+  return isNimiRevocationReasonCode(snapshot.issue?.reasonCode);
+}
+
+export function isCleanExplicitSignedOut(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return false;
+  return (
+    snapshot.runtime?.reason === 'signed-out'
+    && snapshot.pendingRevocation !== true
+    && !isNimiRevocationReasonCode(snapshot.issue?.reasonCode)
+  );
+}
+
+/**
+ * Wires non-intrusive Nimi `@nimiplatform/app-shell@0.27.0` session lifecycle listeners.
+ * - Uses unified `viewKey` precedence (`ev.detail.viewKey ?? snapshot?.webView?.viewKey ?? scope?.viewKey ?? null`).
+ * - Applies revocation-first (`snapshot.pendingRevocation` + all 6 canonical `REVOCATION_REASON_CODES`).
+ * - Latches revocation across non-explicit `identity: signed-out` (including same-tick unexpected sign-out)
+ *   and only clears the revocation latch on clean explicit `signed-out` (`runtime.reason === 'signed-out'`
+ *   without pending revocation) or a clean re-admitted `connected` session.
+ * - Keeps Desktop `webView === null` consistent across `nimi:scope-change` and same-tick `nimi:state-change`.
+ * - Preserves Bruno's local collections, environments, and unsaved request drafts across all session events.
+ */
+export function createNimiLifecycleController(
+  target,
+  { onAbortActiveAi, onClearPrivateCache, onStateChange, getSnapshot } = {}
+) {
+  const state = {
+    viewKey: null,
+    connected: false,
+    retained: false,
+    revocationLatched: false,
+    revocationReasonCode: null
+  };
+  let hadPrivateSession = false;
+  let clearedForCurrentLoss = false;
+
+  const emitState = () => {
+    onStateChange?.({ ...state });
+  };
+
+  const abortAndClear = ({ force = false } = {}) => {
+    if (!force && clearedForCurrentLoss) return;
+    clearedForCurrentLoss = true;
     onAbortActiveAi?.();
     onClearPrivateCache?.();
+  };
+
+  const readTargetSnapshot = () => {
+    if (typeof getSnapshot === 'function') return getSnapshot() ?? null;
+    return target?.snapshot ?? null;
+  };
+
+  const latchRevocation = (reasonCode, { forceAbort = false } = {}) => {
+    state.revocationLatched = true;
+    state.revocationReasonCode = reasonCode || state.revocationReasonCode || 'RUNTIME_CLIENT_SOURCE_PAUSED';
+    state.connected = false;
+    state.viewKey = null;
+    state.retained = false;
+    hadPrivateSession = false;
+    abortAndClear({ force: forceAbort });
+    emitState();
+  };
+
+  const handleRevoked = (event) => {
+    const rawReason = typeof event?.detail?.reasonCode === 'string' && event.detail.reasonCode.trim()
+      ? event.detail.reasonCode.trim()
+      : null;
+    latchRevocation(rawReason || 'RUNTIME_CLIENT_SOURCE_PAUSED', { forceAbort: true });
   };
 
   const handleDisconnected = (event) => {
     const retained = event?.detail?.retained;
     if (retained === false) {
-      onAbortActiveAi?.();
-      onClearPrivateCache?.();
+      state.connected = false;
+      state.viewKey = null;
+      state.retained = false;
+      hadPrivateSession = false;
+      abortAndClear({ force: true });
+      emitState();
+    } else if (retained === true) {
+      state.connected = false;
+      state.retained = true;
+      emitState();
     }
   };
 
-  target.addEventListener('nimi:revoked', handleRevoked);
-  target.addEventListener('nimi:disconnected', handleDisconnected);
+  const handleScopeChange = (event) => {
+    const detail = event?.detail ?? {};
+    const snapshot = readTargetSnapshot();
+    const scope = detail.scope ?? null;
+    const reason = detail.reason ?? null;
+    const nextViewKey = resolveNimiViewKey({ detail, snapshot, scope });
 
-  return () => {
+    if (reason === 'revoked' || isNimiSnapshotRevoked(snapshot)) {
+      const reasonCode = isNimiRevocationReasonCode(snapshot?.issue?.reasonCode)
+        ? snapshot.issue.reasonCode
+        : (snapshot?.pendingRevocation ? 'PENDING_REVOCATION' : 'RUNTIME_CLIENT_SOURCE_PAUSED');
+      latchRevocation(reasonCode);
+      return;
+    }
+
+    if (scope !== null) {
+      state.connected = true;
+      state.viewKey = nextViewKey;
+      state.retained = false;
+      state.revocationLatched = false;
+      state.revocationReasonCode = null;
+      hadPrivateSession = true;
+      clearedForCurrentLoss = false;
+      emitState();
+      return;
+    }
+
+    state.connected = false;
+    const hasRetainedWebView = snapshot
+      ? snapshot.webView !== null && nextViewKey !== null
+      : (detail.retained === true && nextViewKey !== null);
+    state.viewKey = hasRetainedWebView ? nextViewKey : null;
+    state.retained = hasRetainedWebView;
+
+    if (reason === 'signed-out') {
+      if (isCleanExplicitSignedOut(snapshot)) {
+        state.revocationLatched = false;
+        state.revocationReasonCode = null;
+      } else if (hadPrivateSession) {
+        state.revocationLatched = true;
+        state.revocationReasonCode = state.revocationReasonCode || 'UNEXPECTED_SIGN_OUT';
+      }
+      hadPrivateSession = false;
+      abortAndClear();
+      emitState();
+      return;
+    }
+
+    if (reason === 'manual-disconnect' || reason === 'session-changed' || detail.retained === false) {
+      hadPrivateSession = false;
+      abortAndClear();
+      emitState();
+      return;
+    }
+
+    // Transient scope drop (`retained === true` or `{ scope: null }` without `retained === false`):
+    // preserve active drafts & private cache across reconnect.
+    emitState();
+  };
+
+  const handleStateChange = (event) => {
+    const snapshot = event?.detail?.snapshot;
+    if (!snapshot || typeof snapshot !== 'object') return;
+
+    const scope = snapshot.runtime?.status === 'connected'
+      ? (snapshot.runtime.scope ?? null)
+      : (snapshot.webView?.scope ?? null);
+    const nextViewKey = resolveNimiViewKey({ snapshot, scope });
+
+    // 1. Revocation-first (`pendingRevocation` + all 6 canonical `REVOCATION_REASON_CODES`).
+    if (isNimiSnapshotRevoked(snapshot)) {
+      const reasonCode = isNimiRevocationReasonCode(snapshot.issue?.reasonCode)
+        ? snapshot.issue.reasonCode
+        : (snapshot.pendingRevocation ? 'PENDING_REVOCATION' : 'RUNTIME_CLIENT_SOURCE_PAUSED');
+      latchRevocation(reasonCode);
+      return;
+    }
+
+    // 2. Clean explicit `signed-out` (`runtime.reason === 'signed-out'` without pending revocation).
+    if (isCleanExplicitSignedOut(snapshot)) {
+      const hadActive = hadPrivateSession || state.connected || state.viewKey !== null;
+      state.revocationLatched = false;
+      state.revocationReasonCode = null;
+      state.connected = false;
+      state.viewKey = null;
+      state.retained = false;
+      hadPrivateSession = false;
+      if (hadActive) {
+        abortAndClear();
+      }
+      clearedForCurrentLoss = false;
+      emitState();
+      return;
+    }
+
+    // 3. Non-explicit `identity: signed-out` (including same-tick unexpected sign-out).
+    // Latch revocation on unexpected session loss and never clear an existing revocation latch.
+    if (snapshot.identity?.status === 'signed-out') {
+      if (hadPrivateSession || state.connected) {
+        latchRevocation(state.revocationReasonCode || 'UNEXPECTED_SIGN_OUT');
+      } else {
+        state.connected = false;
+        state.viewKey = null;
+        state.retained = false;
+        emitState();
+      }
+      return;
+    }
+
+    // 4. Clean re-admitted / connected session (passed revocation-first check above).
+    if (snapshot.identity?.status === 'signed-in' && snapshot.runtime?.status === 'connected' && scope !== null) {
+      state.connected = true;
+      state.viewKey = nextViewKey;
+      state.retained = false;
+      state.revocationLatched = false;
+      state.revocationReasonCode = null;
+      hadPrivateSession = true;
+      clearedForCurrentLoss = false;
+      emitState();
+      return;
+    }
+
+    // 5. Other non-connected states; on Desktop `webView === null`, keeping `viewKey: null`
+    // and `retained: false` consistent with same-tick `nimi:scope-change`.
+    state.connected = false;
+    const hasRetainedWebView = snapshot.webView !== null && nextViewKey !== null;
+    state.viewKey = hasRetainedWebView ? nextViewKey : null;
+    state.retained = hasRetainedWebView;
+
+    if (snapshot.runtime?.reason === 'manual-disconnect') {
+      hadPrivateSession = false;
+      abortAndClear();
+    }
+    emitState();
+  };
+
+  /**
+   * Unconditional host session invalidation reset (ZERO `cause.retryable` retention).
+   */
+  const handleHostSessionInvalidated = (cause) => {
+    state.connected = false;
+    state.viewKey = null;
+    state.retained = false;
+    hadPrivateSession = false;
+    const reasonCode = typeof cause?.reasonCode === 'string' && cause.reasonCode.trim()
+      ? cause.reasonCode.trim()
+      : null;
+    if (isNimiRevocationReasonCode(reasonCode)) {
+      state.revocationLatched = true;
+      state.revocationReasonCode = reasonCode;
+    }
+    abortAndClear({ force: true });
+    emitState();
+  };
+
+  if (target && typeof target.addEventListener === 'function') {
+    target.addEventListener('nimi:revoked', handleRevoked);
+    target.addEventListener('nimi:disconnected', handleDisconnected);
+    target.addEventListener('nimi:scope-change', handleScopeChange);
+    target.addEventListener('nimi:state-change', handleStateChange);
+  }
+
+  const detach = () => {
+    if (!target || typeof target.removeEventListener !== 'function') return;
     target.removeEventListener('nimi:revoked', handleRevoked);
     target.removeEventListener('nimi:disconnected', handleDisconnected);
+    target.removeEventListener('nimi:scope-change', handleScopeChange);
+    target.removeEventListener('nimi:state-change', handleStateChange);
   };
+
+  return {
+    detach,
+    getState: () => ({ ...state }),
+    handleHostSessionInvalidated
+  };
+}
+
+export function attachNimiLifecyclePolicy(target, options = {}) {
+  const controller = createNimiLifecycleController(target, options);
+  const detach = () => controller.detach();
+  detach.getState = controller.getState;
+  detach.handleHostSessionInvalidated = controller.handleHostSessionInvalidated;
+  return detach;
 }

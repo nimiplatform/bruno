@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { copyFile, mkdir, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +9,7 @@ const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const outDir = path.join(appRoot, 'dist-electron');
 const production = process.argv.includes('--production');
 
+await rm(outDir, { recursive: true, force: true });
 await mkdir(outDir, { recursive: true });
 
 // 1. Bundle Electron main entry (ESM).
@@ -22,6 +23,7 @@ await build({
   platform: 'node',
   target: 'node22',
   format: 'esm',
+  minify: production,
   packages: production ? 'bundle' : 'external',
   external: [
     'electron',
@@ -68,6 +70,7 @@ const preloadResult = await build({
   platform: 'node',
   target: 'node22',
   format: 'cjs',
+  minify: production,
   external: ['electron'],
   metafile: true,
   logLevel: 'silent'
