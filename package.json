@@ -1,6 +1,6 @@
 {
   "name": "usebruno",
-  "version": "2.0.2",
+  "version": "2.0.3",
   "license": "MIT",
   "author": "Anoop M D and Bruno contributors",
   "private": true,
@@ -89,7 +89,7 @@
     "build:electron:production": "node ./scripts/build-electron-production.mjs",
     "build:electron:windows": "node ./scripts/build-electron-production.mjs --target=windows-x86_64",
     "build:electron:macos": "node ./scripts/build-electron-production.mjs --target=macos-aarch64",
-    "test:app": "node --test tests/nimi/*.test.mjs",
+    "test:app": "node scripts/ensure-nimi-test-deps.mjs && node --test tests/nimi/*.test.mjs",
     "check": "nimi-app check",
     "sync": "nimi-app sync",
     "pack": "nimi-app pack",
