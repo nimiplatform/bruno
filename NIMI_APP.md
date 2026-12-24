@@ -30,5 +30,5 @@ Bruno is a fast, local-first, Git-native API client for exploring, testing, and 
 ## Help and source
 
 - Source repository: https://github.com/nimiplatform/bruno
-- Issue tracker: https://github.com/nimiplatform/bruno/issues
+- Issue tracker: [Nimi Issues](https://github.com/nimiplatform/nimi/issues)
 - Upstream Bruno project: https://github.com/usebruno/bruno

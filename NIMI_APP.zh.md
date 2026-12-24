@@ -28,5 +28,5 @@ Bruno 是一款本地优先、原生适配 Git 协作的 API 客户端，支持�
 ## 帮助与源码
 
 - 适配仓库：https://github.com/nimiplatform/bruno
-- 问题反馈：https://github.com/nimiplatform/bruno/issues
+- 问题反馈：[Nimi Issues](https://github.com/nimiplatform/nimi/issues)
 - 上游项目：https://github.com/usebruno/bruno
