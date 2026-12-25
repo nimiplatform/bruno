@@ -1,6 +1,6 @@
 {
   "name": "usebruno",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "license": "MIT",
   "author": "Anoop M D and Bruno contributors",
   "private": true,
@@ -38,7 +38,7 @@
     "@lerna-lite/cli": "^4.11.2",
     "@lerna-lite/publish": "^4.11.2",
     "@lerna-lite/version": "^4.11.2",
-    "@nimiplatform/app-tools": "^0.18.1",
+    "@nimiplatform/app-tools": "^0.18.4",
     "@nimiplatform/nimi-coding": "^0.7.1",
     "@playwright/test": "1.63.0",
     "@rollup/plugin-json": "^6.1.0",
